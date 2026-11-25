@@ -45,6 +45,31 @@ ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS logo_url TEXT;
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_status TEXT NOT NULL DEFAULT 'active';
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS suspension_reason TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS city TEXT DEFAULT 'Lomé';
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS district TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS landmark TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS promo_banner TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS promo_banner_active BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS slogan TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS description TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS payment_phone_primary TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS payment_phone_secondary TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS payment_operator_primary TEXT DEFAULT 'mixx';
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS payment_operator_secondary TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS payment_card_number TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS payment_card_expiry TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS payment_card_holder TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_plan TEXT DEFAULT 'trial';
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_started_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_ends_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '14 days');
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS grace_period_ends_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '17 days');
+
+-- Promotions sur les plats
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS promo_price NUMERIC(10, 2);
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS is_promo BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS promo_label TEXT;
 
 -- Éléments du menu
 CREATE TABLE IF NOT EXISTS menu_items (
@@ -72,11 +97,18 @@ CREATE TABLE IF NOT EXISTS orders (
   total_amount INTEGER NOT NULL DEFAULT 0,
   arrival_time TIMESTAMPTZ NOT NULL,
   status order_status NOT NULL DEFAULT 'pending',
+  payment_method TEXT DEFAULT 'cash',
+  payment_status TEXT DEFAULT 'pending',
+  payment_reference TEXT,
   notes TEXT,
   reminder_sent BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method TEXT DEFAULT 'cash';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT DEFAULT 'pending';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reference TEXT;
 
 -- Lignes de commande
 CREATE TABLE IF NOT EXISTS order_items (
@@ -165,12 +197,18 @@ ALTER TABLE order_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE activity_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
 
--- Politiques restaurants (Propriétaire & Master)
+-- Politiques restaurants (Propriétaire, Création & Master)
 DROP POLICY IF EXISTS "Owners manage their restaurant" ON restaurants;
 CREATE POLICY "Owners manage their restaurant"
   ON restaurants FOR ALL
   USING (auth.uid() = owner_id)
   WITH CHECK (auth.uid() = owner_id);
+
+-- Permettre l'insertion lors de l'onboarding même si la session auth est en attente
+DROP POLICY IF EXISTS "Allow restaurant creation on signup" ON restaurants;
+CREATE POLICY "Allow restaurant creation on signup"
+  ON restaurants FOR INSERT
+  WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Master manage all restaurants" ON restaurants;
 CREATE POLICY "Master manage all restaurants"
@@ -285,3 +323,36 @@ DROP POLICY IF EXISTS "Authenticated Upload Restaurant Logos" ON storage.objects
 CREATE POLICY "Authenticated Upload Restaurant Logos"
   ON storage.objects FOR INSERT
   WITH CHECK (bucket_id = 'restaurant-logos' AND auth.role() = 'authenticated');
+
+-- ============================================================================
+-- 3. TABLE : RESTAURANT_REVIEWS (Avis Clients Vérifiés)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS restaurant_reviews (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  restaurant_id UUID REFERENCES restaurants(id) ON DELETE CASCADE,
+  order_id UUID REFERENCES orders(id) ON DELETE SET NULL,
+  client_session_id TEXT,
+  customer_name TEXT,
+  rating INT NOT NULL CHECK (rating >= 1 AND rating <= 5),
+  comment TEXT,
+  is_verified BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE restaurant_reviews ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public read restaurant reviews" ON restaurant_reviews;
+CREATE POLICY "Public read restaurant reviews"
+  ON restaurant_reviews FOR SELECT
+  USING (true);
+
+DROP POLICY IF EXISTS "Clients insert reviews" ON restaurant_reviews;
+CREATE POLICY "Clients insert reviews"
+  ON restaurant_reviews FOR INSERT
+  WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Owners manage restaurant reviews" ON restaurant_reviews;
+CREATE POLICY "Owners manage restaurant reviews"
+  ON restaurant_reviews FOR ALL
+  USING (restaurant_id IN (SELECT id FROM restaurants WHERE owner_id = auth.uid()))
+  WITH CHECK (restaurant_id IN (SELECT id FROM restaurants WHERE owner_id = auth.uid()));

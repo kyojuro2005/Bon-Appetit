@@ -1,20 +1,23 @@
-import type { Order, OrderStatus } from '@/types'
+import type { Order, OrderStatus, PaymentMethod, PaymentStatus } from '@/types'
 import { StatusBadge } from '@/components/ui/StatusBadge'
+import { PaymentBadge } from '@/components/orders/PaymentBadge'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { formatPrice, formatDateTime, formatTime } from '@/lib/utils'
-import { Clock, User, ChefHat, CheckCheck, AlertTriangle, Utensils } from 'lucide-react'
+import { Clock, User, ChefHat, CheckCheck, AlertTriangle, Utensils, CheckCircle2 } from 'lucide-react'
 
 interface OrderCardProps {
   order: Order
   isAdmin?: boolean
   onStatusChange?: (id: string, status: OrderStatus) => void
+  onPaymentChange?: (id: string, status: PaymentStatus, method?: PaymentMethod) => void
 }
 
 export function OrderCard({
   order,
   isAdmin,
   onStatusChange,
+  onPaymentChange,
 }: OrderCardProps) {
   return (
     <Card className="border border-gray-200 dark:border-[#262626] transition-all hover:border-gray-300 dark:hover:border-[#333]">
@@ -37,9 +40,25 @@ export function OrderCard({
           </p>
         </div>
 
-        <span className="text-base font-bold text-brand-600 dark:text-brand-400">
-          {formatPrice(order.total_amount)}
-        </span>
+        <div className="text-right">
+          <span className="text-base font-bold text-brand-600 dark:text-brand-400 block">
+            {formatPrice(order.total_amount)}
+          </span>
+        </div>
+      </div>
+
+      {/* Badge moyen de paiement & état transaction */}
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+        <PaymentBadge
+          method={order.payment_method}
+          status={order.payment_status}
+          reference={order.payment_reference}
+        />
+        {order.payment_reference && (
+          <span className="text-[10px] font-mono text-gray-400">
+            Réf: {order.payment_reference}
+          </span>
+        )}
       </div>
 
       <div className="mt-2.5 flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300 bg-gray-50 dark:bg-[#181818] p-2 rounded-lg">
@@ -71,10 +90,10 @@ export function OrderCard({
         </div>
       )}
 
-      {isAdmin && onStatusChange && (
+      {isAdmin && (
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-gray-100 dark:border-[#262626] pt-3">
           {/* Étape 1 : En attente -> Passer en préparation */}
-          {order.status === 'pending' && (
+          {order.status === 'pending' && onStatusChange && (
             <Button
               size="sm"
               onClick={() => onStatusChange(order.id, 'preparing')}
@@ -86,7 +105,7 @@ export function OrderCard({
           )}
 
           {/* Étape 2 : En préparation -> Marquer prête */}
-          {order.status === 'preparing' && (
+          {order.status === 'preparing' && onStatusChange && (
             <Button
               size="sm"
               onClick={() => onStatusChange(order.id, 'ready')}
@@ -97,8 +116,8 @@ export function OrderCard({
             </Button>
           )}
 
-          {/* Étape 3 : Prête -> Marquer servie / validée */}
-          {order.status === 'ready' && (
+          {/* Étape 3 : Prête -> Marquer servie */}
+          {order.status === 'ready' && onStatusChange && (
             <Button
               size="sm"
               onClick={() => onStatusChange(order.id, 'served')}
@@ -109,8 +128,21 @@ export function OrderCard({
             </Button>
           )}
 
+          {/* Action Caisse : Encaisser si à régler à table */}
+          {order.payment_status !== 'paid' && onPaymentChange && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => onPaymentChange(order.id, 'paid', 'cash')}
+              className="bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 flex items-center gap-1.5 text-xs font-bold"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Encaisser (Cash)</span>
+            </Button>
+          )}
+
           {/* Servie -> Clôturer / Valider */}
-          {order.status === 'served' && (
+          {order.status === 'served' && onStatusChange && (
             <Button
               size="sm"
               variant="secondary"
@@ -123,7 +155,7 @@ export function OrderCard({
           )}
 
           {/* Action annexe : Signaler / Annuler si pending */}
-          {order.status === 'pending' && (
+          {order.status === 'pending' && onStatusChange && (
             <Button
               size="sm"
               variant="ghost"

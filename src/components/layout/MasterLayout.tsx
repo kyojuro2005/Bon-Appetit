@@ -26,9 +26,9 @@ export function MasterLayout() {
   ]
 
   return (
-    <div className="min-h-screen bg-white text-gray-900 transition-colors dark:bg-[#0d0d0d] dark:text-gray-100">
+    <div className="min-h-screen bg-[#FAF6F1] text-stone-900 transition-colors dark:bg-[#12100E] dark:text-stone-100">
       {/* Top Navigation Bar - Sleek & Compact */}
-      <header className="sticky top-0 z-40 border-b border-gray-200 bg-white/90 backdrop-blur-md dark:border-[#202020] dark:bg-[#121212]/90">
+      <header className="sticky top-0 z-40 border-b border-[#EADBCE] bg-[#FAF6F1]/90 backdrop-blur-md dark:border-[#2C2622] dark:bg-[#1A1715]/90">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-2.5 sm:px-6">
           <div className="flex items-center gap-2.5">
             <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-600 text-white font-bold">

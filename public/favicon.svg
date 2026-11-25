@@ -1,6 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <rect width="100" height="100" rx="20" fill="#c2410c"/>
-  <path d="M30 65 L50 35 L70 65 Z" fill="none" stroke="white" stroke-width="4" stroke-linejoin="round"/>
-  <line x1="35" y1="55" x2="65" y2="55" stroke="white" stroke-width="3"/>
-  <circle cx="50" cy="72" r="3" fill="white"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Fond sobre et élégant -->
+  <rect width="120" height="120" rx="28" fill="#F26A1B"/>
+  
+  <!-- Cloche de restaurant gastronomique stylisée -->
+  <path d="M60 26V32" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="60" cy="24" r="5" fill="#FFFFFF"/>
+  <path d="M28 68C28 48 42 38 60 38C78 38 92 48 92 68H28Z" fill="#FFFFFF"/>
+  <path d="M22 72C22 70.3431 23.3431 69 25 69H95C96.6569 69 98 70.3431 98 72V74C98 75.6569 96.6569 77 95 77H25C23.3431 77 22 75.6569 22 74V72Z" fill="#FFFFFF"/>
+  
+  <!-- Assiette inférieure avec ombre délicate -->
+  <path d="M34 84C42 90 78 90 86 84" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round" opacity="0.9"/>
+  
+  <!-- Deux étoiles d'excellence discrètes -->
+  <circle cx="48" cy="56" r="2" fill="#F26A1B"/>
+  <circle cx="60" cy="53" r="2.5" fill="#F26A1B"/>
+  <circle cx="72" cy="56" r="2" fill="#F26A1B"/>
 </svg>

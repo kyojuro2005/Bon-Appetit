@@ -1,9 +1,23 @@
 import { config } from '@/config'
-import type { Order } from '@/types'
+import type { Order, MenuItem } from '@/types'
 import { ORDER_STATUS_LABELS } from '@/types'
 
 export function formatPrice(amount: number): string {
   return `${amount.toLocaleString('fr-FR')} ${config.app.currencySymbol}`
+}
+
+export function getItemEffectivePrice(item: MenuItem): number {
+  if (item.is_promo && item.promo_price && item.promo_price > 0 && item.promo_price < item.price) {
+    return item.promo_price
+  }
+  return item.price
+}
+
+export function getItemDiscountPercent(item: MenuItem): number | null {
+  if (item.is_promo && item.promo_price && item.promo_price > 0 && item.promo_price < item.price) {
+    return Math.round(((item.price - item.promo_price) / item.price) * 100)
+  }
+  return null
 }
 
 export function generateSlug(name: string): string {

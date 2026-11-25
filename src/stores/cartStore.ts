@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { CartItem, MenuItem } from '@/types'
+import { getItemEffectivePrice } from '@/lib/utils'
 
 interface CartState {
   items: CartItem[]
@@ -47,7 +48,7 @@ export const useCartStore = create<CartState>()(
       },
       clearCart: () => set({ items: [] }),
       total: () =>
-        get().items.reduce((sum, i) => sum + i.menuItem.price * i.quantity, 0),
+        get().items.reduce((sum, i) => sum + getItemEffectivePrice(i.menuItem) * i.quantity, 0),
     }),
     { name: 'bon-appetit-cart' }
   )

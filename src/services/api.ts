@@ -11,10 +11,28 @@ import type {
   CreateOrderPayload,
   MasterCreateRestaurantPayload,
   OrderStatus,
+  RestaurantReview,
+  PaymentMethod,
+  PaymentStatus,
+  SubscriptionPlan,
 } from '@/types'
+import { SUBSCRIPTION_PLANS_CONFIG } from '@/types'
 
 export async function signIn(email: string, password: string) {
   return supabase.auth.signInWithPassword({ email, password })
+}
+
+export async function resetPassword(email: string) {
+  const redirectUrl = `${window.location.origin}/reset-password`
+  return supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: redirectUrl,
+  })
+}
+
+export async function updatePassword(newPassword: string) {
+  return supabase.auth.updateUser({
+    password: newPassword,
+  })
 }
 
 export async function signUp(
@@ -27,6 +45,24 @@ export async function signUp(
   const { data, error } = await supabase.auth.signUp({ email, password })
   if (error || !data.user) return { data, error }
 
+  // Détection d'un email déjà existant (Supabase renvoie identities: [] quand Confirm Email est activé)
+  if (data.user.identities && data.user.identities.length === 0) {
+    return {
+      data: null,
+      error: new Error(
+        "Cette adresse email est déjà enregistrée. Veuillez vous connecter avec ce compte ou utiliser une autre adresse."
+      ),
+    }
+  }
+
+  if (data.session) {
+    await supabase.auth.setSession(data.session)
+  }
+
+  const now = new Date()
+  const endsAt = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000)
+  const graceEndsAt = new Date(endsAt.getTime() + 3 * 24 * 60 * 60 * 1000)
+
   const slug = `${generateSlug(restaurantName)}-${data.user.id.slice(0, 8)}`
   const { data: restaurant, error: restError } = await supabase
     .from('restaurants')
@@ -37,7 +73,11 @@ export async function signUp(
       owner_name: ownerName || null,
       owner_phone: ownerPhone || null,
       owner_email: email,
-      subscription_status: 'active',
+      subscription_status: 'trial',
+      subscription_plan: 'trial',
+      subscription_started_at: now.toISOString(),
+      subscription_ends_at: endsAt.toISOString(),
+      grace_period_ends_at: graceEndsAt.toISOString(),
       is_active: true,
     })
     .select()
@@ -45,6 +85,163 @@ export async function signUp(
 
   if (restError) return { data: null, error: restError }
   return { data: { user: data.user, restaurant }, error: null }
+}
+
+export interface RestaurantOnboardingPayload {
+  email: string
+  password: string
+  ownerName: string
+  restaurantName: string
+  slogan?: string
+  description?: string
+  city?: string
+  district?: string
+  landmark?: string
+  latitude?: number
+  longitude?: number
+  paymentPhonePrimary?: string
+  paymentPhoneSecondary?: string
+  paymentOperatorPrimary?: 'mixx' | 'flooz' | 'card'
+  paymentOperatorSecondary?: 'mixx' | 'flooz' | 'card'
+  paymentCardNumber?: string
+  paymentCardExpiry?: string
+  paymentCardHolder?: string
+  subscriptionPlan?: SubscriptionPlan
+}
+
+export async function signUpWithOnboarding(payload: RestaurantOnboardingPayload) {
+  const { data, error } = await supabase.auth.signUp({ email: payload.email, password: payload.password })
+  if (error || !data?.user) return { data: null, error: error || new Error("Impossible de créer l'utilisateur.") }
+
+  // Détection d'un email déjà existant (Supabase renvoie identities: [] quand Confirm Email est activé pour masquer l'énumération)
+  if (data.user.identities && data.user.identities.length === 0) {
+    return {
+      data: null,
+      error: new Error(
+        "Cette adresse email est déjà enregistrée dans Supabase. Veuillez vous connecter directement avec ce compte ou utiliser une autre adresse email."
+      ),
+    }
+  }
+
+  // Si une session est renvoyée, on l'active explicitement sur l'instance supabase
+  if (data.session) {
+    await supabase.auth.setSession(data.session)
+  }
+
+  const now = new Date()
+  const plan = payload.subscriptionPlan || 'trial'
+  const durationDays = SUBSCRIPTION_PLANS_CONFIG[plan]?.durationDays || 14
+  const endsAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000)
+  const graceEndsAt = new Date(endsAt.getTime() + 3 * 24 * 60 * 60 * 1000)
+
+  const slug = `${generateSlug(payload.restaurantName)}-${data.user.id.slice(0, 8)}`
+  const { data: restaurant, error: restError } = await supabase
+    .from('restaurants')
+    .insert({
+      owner_id: data.user.id,
+      name: payload.restaurantName,
+      slug,
+      slogan: payload.slogan || null,
+      description: payload.description || null,
+      owner_name: payload.ownerName,
+      owner_phone: payload.paymentPhonePrimary || null,
+      owner_email: payload.email,
+      city: payload.city || 'Lomé',
+      district: payload.district || null,
+      landmark: payload.landmark || null,
+      latitude: payload.latitude || null,
+      longitude: payload.longitude || null,
+      payment_phone_primary: payload.paymentPhonePrimary || null,
+      payment_phone_secondary: payload.paymentPhoneSecondary || null,
+      payment_operator_primary: payload.paymentOperatorPrimary || 'mixx',
+      payment_operator_secondary: payload.paymentOperatorSecondary || null,
+      payment_card_number: payload.paymentCardNumber || null,
+      payment_card_expiry: payload.paymentCardExpiry || null,
+      payment_card_holder: payload.paymentCardHolder || null,
+      subscription_status: plan === 'trial' ? 'trial' : 'active',
+      subscription_plan: plan,
+      subscription_started_at: now.toISOString(),
+      subscription_ends_at: endsAt.toISOString(),
+      grace_period_ends_at: graceEndsAt.toISOString(),
+      is_active: true,
+    })
+    .select()
+    .single()
+
+  if (restError) {
+    if (restError.message?.includes('foreign key constraint') || restError.message?.includes('restaurants_owner_id_fkey')) {
+      const helpfulError = new Error(
+        "L'adresse email est déjà enregistrée dans Supabase Auth. Désactivez 'Confirm email' dans Supabase (Authentication > Providers > Email), supprimez l'utilisateur de test dans Authentication > Users, ou testez avec une nouvelle adresse email."
+      )
+      return { data: null, error: helpfulError }
+    }
+    if (restError.message?.includes('row-level security') || restError.code === '42501') {
+      const helpfulError = new Error(
+        "Sécurité Supabase (RLS) : La création du restaurant a été restreinte. Veuillez exécuter la commande SQL 'CREATE POLICY \"Allow restaurant creation on signup\" ON restaurants FOR INSERT WITH CHECK (true);' dans le SQL Editor de Supabase."
+      )
+      return { data: null, error: helpfulError }
+    }
+    return { data: null, error: restError }
+  }
+  return { data: { user: data.user, restaurant }, error: null }
+}
+
+export async function renewRestaurantSubscription(
+  restaurantId: string,
+  plan: SubscriptionPlan,
+  paymentMethod: string,
+  paymentReference?: string
+) {
+  const now = new Date()
+  const durationDays = SUBSCRIPTION_PLANS_CONFIG[plan]?.durationDays || 30
+  const endsAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000)
+  const graceEndsAt = new Date(endsAt.getTime() + 3 * 24 * 60 * 60 * 1000)
+
+  const { data, error } = await supabase
+    .from('restaurants')
+    .update({
+      subscription_status: 'active',
+      subscription_plan: plan,
+      subscription_ends_at: endsAt.toISOString(),
+      grace_period_ends_at: graceEndsAt.toISOString(),
+      is_active: true,
+    })
+    .eq('id', restaurantId)
+    .select()
+    .single()
+
+  if (!error) {
+    await logActivity(
+      restaurantId,
+      'subscription_renewed',
+      `Abonnement renouvelé (${plan.toUpperCase()} - ${SUBSCRIPTION_PLANS_CONFIG[plan].price} FCFA via ${paymentMethod})`,
+      { reference: paymentReference }
+    )
+  }
+  return { data, error }
+}
+
+export async function extendRestaurantSubscriptionByMaster(
+  restaurantId: string,
+  additionalDays: number
+) {
+  const { data: current } = await supabase.from('restaurants').select('*').eq('id', restaurantId).single()
+  const currentEnd = current?.subscription_ends_at ? new Date(current.subscription_ends_at) : new Date()
+  const baseDate = currentEnd > new Date() ? currentEnd : new Date()
+  const newEndsAt = new Date(baseDate.getTime() + additionalDays * 24 * 60 * 60 * 1000)
+  const graceEndsAt = new Date(newEndsAt.getTime() + 3 * 24 * 60 * 60 * 1000)
+
+  return supabase
+    .from('restaurants')
+    .update({
+      subscription_status: 'active',
+      subscription_ends_at: newEndsAt.toISOString(),
+      grace_period_ends_at: graceEndsAt.toISOString(),
+      is_active: true,
+    })
+    .eq('id', restaurantId)
+    .select()
+    .single()
 }
 
 export async function signOut() {
@@ -77,7 +274,7 @@ export async function fetchRestaurantBySlug(slug: string): Promise<Restaurant | 
 
 export async function updateRestaurant(
   id: string,
-  updates: Partial<Pick<Restaurant, 'name' | 'theme' | 'app_lock_password' | 'owner_name' | 'owner_phone' | 'owner_email'>>
+  updates: Partial<Restaurant>
 ) {
   return supabase.from('restaurants').update(updates).eq('id', id).select().single()
 }
@@ -279,6 +476,9 @@ export async function createOrder(payload: CreateOrderPayload) {
       arrival_time: payload.arrivalTime,
       notes: payload.notes,
       status: 'pending',
+      payment_method: payload.paymentMethod || 'cash',
+      payment_status: payload.paymentStatus || 'pending',
+      payment_reference: payload.paymentReference || null,
     })
     .select()
     .single()
@@ -295,14 +495,34 @@ export async function createOrder(payload: CreateOrderPayload) {
   const { error: itemsError } = await supabase.from('order_items').insert(orderItems)
   if (itemsError) return { data: null, error: itemsError }
 
-  await logActivity(payload.restaurantId, 'order_created', `Nouvelle commande de ${total} FCFA`)
+  await logActivity(payload.restaurantId, 'order_created', `Nouvelle commande de ${total} FCFA (${payload.paymentMethod ? payload.paymentMethod.toUpperCase() : 'CASH'})`)
   await createNotification(
     payload.restaurantId,
     'Nouvelle commande',
-    `Commande reçue pour ${formatArrivalTime(payload.arrivalTime)}`
+    `Commande reçue pour ${formatArrivalTime(payload.arrivalTime)} (${payload.paymentStatus === 'paid' ? 'Payée' : 'À régler'})`
   )
 
   return { data: order, error: null }
+}
+
+export async function updateOrderPayment(
+  orderId: string,
+  restaurantId: string,
+  paymentStatus: PaymentStatus,
+  paymentMethod?: PaymentMethod,
+  paymentReference?: string
+) {
+  const updates: Record<string, unknown> = { payment_status: paymentStatus }
+  if (paymentMethod) updates.payment_method = paymentMethod
+  if (paymentReference) updates.payment_reference = paymentReference
+
+  return supabase
+    .from('orders')
+    .update(updates)
+    .eq('id', orderId)
+    .eq('restaurant_id', restaurantId)
+    .select()
+    .single()
 }
 
 function formatArrivalTime(dateStr: string): string {
@@ -470,6 +690,50 @@ export async function uploadRestaurantLogo(file: File, restaurantId: string): Pr
 
   const { data } = supabase.storage.from('restaurant-logos').getPublicUrl(fileName)
   return data.publicUrl
+}
+
+// ==========================================
+// REVIEWS (AVIS CLIENTS VÉRIFIÉS)
+// ==========================================
+
+export async function fetchRestaurantReviews(restaurantId: string): Promise<RestaurantReview[]> {
+  try {
+    const { data, error } = await supabase
+      .from('restaurant_reviews')
+      .select('*')
+      .eq('restaurant_id', restaurantId)
+      .order('created_at', { ascending: false })
+    if (error || !data) return []
+    return data as RestaurantReview[]
+  } catch (err) {
+    console.error('Erreur chargement avis:', err)
+    return []
+  }
+}
+
+export async function createRestaurantReview(
+  review: Omit<RestaurantReview, 'id' | 'created_at'>
+): Promise<{ data: RestaurantReview | null; error: Error | null }> {
+  try {
+    const { data, error } = await supabase
+      .from('restaurant_reviews')
+      .insert(review)
+      .select()
+      .single()
+    return { data, error: error ? new Error(error.message) : null }
+  } catch (err: unknown) {
+    return { data: null, error: err instanceof Error ? err : new Error(String(err)) }
+  }
+}
+
+export async function fetchRestaurantRatingSummary(restaurantId: string): Promise<{ average: number; count: number }> {
+  const reviews = await fetchRestaurantReviews(restaurantId)
+  if (reviews.length === 0) {
+    return { average: 5.0, count: 0 }
+  }
+  const sum = reviews.reduce((acc, r) => acc + r.rating, 0)
+  const average = Number((sum / reviews.length).toFixed(1))
+  return { average, count: reviews.length }
 }
 
 

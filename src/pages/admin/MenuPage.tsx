@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Plus, Search, Upload, X, UtensilsCrossed, Sparkles } from 'lucide-react'
+import { Plus, Search, Upload, X, UtensilsCrossed, BookOpen, Megaphone, Flame, CheckCircle2, BadgePercent } from 'lucide-react'
 import { AdminPageHeader } from '@/components/layout/AdminLayout'
 import { MenuItemCard } from '@/components/menu/MenuItemCard'
+import { FoodCatalogModal } from '@/components/menu/FoodCatalogModal'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Textarea } from '@/components/ui/Textarea'
@@ -14,8 +15,10 @@ import {
   deleteMenuItem,
   uploadMenuImage,
   toggleMenuItemAvailability,
+  updateRestaurant,
   logActivity,
 } from '@/services/api'
+import { formatPrice } from '@/lib/utils'
 import type { MenuItem } from '@/types'
 import { MENU_CATEGORIES } from '@/types'
 
@@ -23,12 +26,16 @@ const emptyForm = {
   name: '',
   description: '',
   price: '',
+  promo_price: '',
+  is_promo: false,
+  promo_label: '',
   category: 'Plats principaux',
   image_url: '',
 }
 
 export function MenuPage() {
   const restaurant = useAuthStore((s) => s.restaurant)
+  const setRestaurant = useAuthStore((s) => s.setRestaurant)
   const [items, setItems] = useState<MenuItem[]>([])
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<MenuItem | null>(null)
@@ -38,6 +45,14 @@ export function MenuPage() {
   const [imagePreview, setImagePreview] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<string>('Toutes')
+  const [catalogModalOpen, setCatalogModalOpen] = useState(false)
+
+  // Bannière d'annonce / Promo du restaurant
+  const [bannerModalOpen, setBannerModalOpen] = useState(false)
+  const [promoBanner, setPromoBanner] = useState(restaurant?.promo_banner || '')
+  const [promoBannerActive, setPromoBannerActive] = useState(restaurant?.promo_banner_active ?? false)
+  const [savingBanner, setSavingBanner] = useState(false)
+  const [bannerSaved, setBannerSaved] = useState(false)
 
   const loadItems = async () => {
     if (!restaurant) return
@@ -63,6 +78,9 @@ export function MenuPage() {
       name: item.name,
       description: item.description || '',
       price: String(item.price),
+      promo_price: item.promo_price ? String(item.promo_price) : '',
+      is_promo: Boolean(item.is_promo),
+      promo_label: item.promo_label || '',
       category: item.category || 'Plats principaux',
       image_url: item.image_url || '',
     })
@@ -103,6 +121,9 @@ export function MenuPage() {
         name: form.name.trim(),
         description: form.description?.trim() || null,
         price: parseInt(form.price, 10) || 0,
+        promo_price: form.is_promo && form.promo_price ? parseInt(form.promo_price, 10) : null,
+        is_promo: form.is_promo,
+        promo_label: form.is_promo && form.promo_label.trim() ? form.promo_label.trim() : null,
         category: form.category,
         image_url: imageUrl || null,
         is_available: editing ? editing.is_available : true,
@@ -151,79 +172,51 @@ export function MenuPage() {
     loadItems()
   }
 
-  // Initialisation de plats togolais d'exemple si le menu est vide
-  const handlePopulateSampleMenu = async () => {
+  // Ajout direct depuis le catalogue de référence
+  const handleAddItemFromCatalog = async (
+    itemData: Omit<MenuItem, 'id' | 'created_at' | 'updated_at'>
+  ) => {
     if (!restaurant) return
-    setLoading(true)
-    const samples: Omit<import('@/types').MenuItem, 'id' | 'created_at' | 'updated_at'>[] = [
-      {
-        name: 'Djenkoumé au Poulet Bicyclette',
-        description: 'Pâte rouge traditionnelle au maïs et tomate, servie avec poulet braisé et sauce pimentée.',
-        price: 3500,
-        category: 'Spécialités togolaises',
-        image_url: null,
-        is_available: true,
-        sort_order: 0,
-        restaurant_id: restaurant.id,
-      },
-      {
-        name: 'Ayimolou Complet (Riz & Haricots)',
-        description: 'Riz aux haricots avec sauce Shito noire, œuf dur, spaghetti et poisson frit.',
-        price: 2000,
-        category: 'Spécialités togolaises',
-        image_url: null,
-        is_available: true,
-        sort_order: 1,
-        restaurant_id: restaurant.id,
-      },
-      {
-        name: 'Fufu Igname Sauce Graine',
-        description: "Fufu d'igname pilée fraîchement préparé, accompagné de viande de bœuf et poisson fumé.",
-        price: 3000,
-        category: 'Plats principaux',
-        image_url: null,
-        is_available: true,
-        sort_order: 2,
-        restaurant_id: restaurant.id,
-      },
-      {
-        name: 'Alloco & Brochettes de Bœuf',
-        description: 'Bananes plantains frites dorées servies avec brochettes assaisonnées au suya.',
-        price: 2500,
-        category: 'Entrées',
-        image_url: null,
-        is_available: true,
-        sort_order: 3,
-        restaurant_id: restaurant.id,
-      },
-      {
-        name: 'Bissap Frais Maison (50cl)',
-        description: "Jus de fleurs d'hibiscus parfumé à la menthe fraîche et touche de gingembre.",
-        price: 1000,
-        category: 'Boissons',
-        image_url: null,
-        is_available: true,
-        sort_order: 4,
-        restaurant_id: restaurant.id,
-      },
-    ]
+    await createMenuItem(itemData)
+    await logActivity(restaurant.id, 'menu_create', `Plat ajouté depuis le catalogue : ${itemData.name}`)
+    await loadItems()
+  }
 
-    for (const s of samples) {
-      await createMenuItem(s)
+  // Sauvegarde de la bannière promo générale
+  const handleSaveBanner = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!restaurant) return
+    setSavingBanner(true)
+    const { data } = await updateRestaurant(restaurant.id, {
+      promo_banner: promoBanner.trim() || null,
+      promo_banner_active: promoBannerActive,
+    })
+    if (data) {
+      setRestaurant(data)
+      await logActivity(restaurant.id, 'settings', 'Bannière promotionnelle du restaurant mise à jour')
+      setBannerSaved(true)
+      setTimeout(() => {
+        setBannerSaved(false)
+        setBannerModalOpen(false)
+      }, 1500)
     }
-    await logActivity(restaurant.id, 'menu_create', 'Exemples de plats togolais ajoutés au menu')
-    setLoading(false)
-    loadItems()
+    setSavingBanner(false)
   }
 
   // Filtrage
+  const promoCount = items.filter((i) => i.is_promo && i.promo_price && i.promo_price < i.price).length
+
   const filteredItems = items.filter((item) => {
     const matchesSearch =
       item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (item.description && item.description.toLowerCase().includes(searchQuery.toLowerCase()))
 
     const matchesCategory =
-      selectedCategory === 'Toutes' || item.category === selectedCategory
+      selectedCategory === 'Toutes'
+        ? true
+        : selectedCategory === 'Promotions'
+        ? Boolean(item.is_promo && item.promo_price && item.promo_price < item.price)
+        : item.category === selectedCategory
 
     return matchesSearch && matchesCategory
   })
@@ -249,18 +242,30 @@ export function MenuPage() {
             />
           </div>
 
-          <div className="flex items-center gap-3">
-            {items.length === 0 && (
-              <Button
-                variant="secondary"
-                onClick={handlePopulateSampleMenu}
-                loading={loading}
-                className="flex items-center gap-2"
-              >
-                <Sparkles className="h-4 w-4 text-amber-500" />
-                <span>Exemples togolais</span>
-              </Button>
-            )}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              variant="secondary"
+              onClick={() => setBannerModalOpen(true)}
+              className="flex items-center gap-2 border border-[#EADBCE] dark:border-[#2C2622]"
+              title="Configurer l'annonce ou la promo générale affichée à vos clients"
+            >
+              <Megaphone className="h-4 w-4 text-brand-600 dark:text-brand-400" />
+              <span>
+                Bannière Promo
+                {restaurant?.promo_banner_active && (
+                  <span className="ml-1.5 rounded-full bg-emerald-500 h-2 w-2 inline-block" />
+                )}
+              </span>
+            </Button>
+
+            <Button
+              variant="secondary"
+              onClick={() => setCatalogModalOpen(true)}
+              className="flex items-center gap-2 border border-gray-200 dark:border-[#262626]"
+            >
+              <BookOpen className="h-4 w-4 text-brand-600 dark:text-brand-400" />
+              <span>Catalogue & Recettes</span>
+            </Button>
 
             <Button
               onClick={openCreate}
@@ -272,7 +277,7 @@ export function MenuPage() {
           </div>
         </div>
 
-        {/* Onglets des catégories */}
+        {/* Onglets des catégories & Promotions */}
         <div className="flex gap-2 overflow-x-auto pb-1">
           {['Toutes', ...MENU_CATEGORIES].map((cat) => (
             <button
@@ -287,6 +292,19 @@ export function MenuPage() {
               {cat}
             </button>
           ))}
+
+          {/* Filtre Promotions */}
+          <button
+            onClick={() => setSelectedCategory('Promotions')}
+            className={`shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors flex items-center gap-1.5 ${
+              selectedCategory === 'Promotions'
+                ? 'bg-brand-600 text-white shadow-sm'
+                : 'bg-[#FFE6C7]/60 text-[#8A6F5A] hover:bg-[#FFE6C7] dark:bg-[#201C18] dark:text-[#FFE6C7] border border-[#EADBCE] dark:border-[#2C2622]'
+            }`}
+          >
+            <Flame className="h-3.5 w-3.5 text-brand-600" />
+            <span>En promo ({promoCount})</span>
+          </button>
         </div>
 
         {/* Grille des plats */}
@@ -367,7 +385,7 @@ export function MenuPage() {
           />
 
           <Input
-            label="Prix (FCFA) *"
+            label="Prix normal (FCFA) *"
             type="number"
             min="0"
             step="50"
@@ -376,6 +394,56 @@ export function MenuPage() {
             placeholder="Ex: 3500"
             required
           />
+
+          {/* Bloc Promotion Spécifique au Plat */}
+          <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5 dark:border-[#2C2622] dark:bg-[#141210] space-y-3">
+            <label className="flex items-center gap-2.5 cursor-pointer text-xs font-bold text-stone-900 dark:text-white">
+              <input
+                type="checkbox"
+                checked={form.is_promo}
+                onChange={(e) => setForm({ ...form, is_promo: e.target.checked })}
+                className="rounded text-brand-600 focus:ring-brand-500 h-4 w-4"
+              />
+              <span className="flex items-center gap-1.5">
+                <Flame className="h-4 w-4 text-brand-600" />
+                <span>Activer un prix promotionnel pour ce plat</span>
+              </span>
+            </label>
+
+            {form.is_promo && (
+              <div className="space-y-3 pt-2 border-t border-gray-200 dark:border-[#2C2622]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <Input
+                    label="Prix Promotionnel (FCFA) *"
+                    type="number"
+                    min="0"
+                    step="50"
+                    value={form.promo_price}
+                    onChange={(e) => setForm({ ...form, promo_price: e.target.value })}
+                    placeholder="Ex: 2800"
+                    required={form.is_promo}
+                  />
+
+                  <Input
+                    label="Badge promotionnel (optionnel)"
+                    value={form.promo_label}
+                    onChange={(e) => setForm({ ...form, promo_label: e.target.value })}
+                    placeholder="Ex: -20%, Offre midi, Plat du jour"
+                  />
+                </div>
+
+                {/* Calcul d'économie en temps réel */}
+                {form.price && form.promo_price && Number(form.promo_price) < Number(form.price) && (
+                  <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 p-2 rounded-lg flex items-center gap-1">
+                    <BadgePercent className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Remise de {Math.round(((Number(form.price) - Number(form.promo_price)) / Number(form.price)) * 100)}% : Économie de {formatPrice(Number(form.price) - Number(form.promo_price))} pour vos clients !
+                    </span>
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Upload Photo réelle (Aucune génération IA) */}
           <div>
@@ -431,6 +499,96 @@ export function MenuPage() {
             >
               {editing ? 'Enregistrer les modifications' : 'Ajouter au menu'}
             </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modale Catalogue Togo */}
+      {restaurant && (
+        <FoodCatalogModal
+          isOpen={catalogModalOpen}
+          onClose={() => setCatalogModalOpen(false)}
+          existingItems={items}
+          onAddItem={handleAddItemFromCatalog}
+          restaurantId={restaurant.id}
+        />
+      )}
+
+      {/* Modale Bannière Annonce / Promo Générale du Restaurant */}
+      <Modal
+        open={bannerModalOpen}
+        onClose={() => setBannerModalOpen(false)}
+        title="Bannière d'Annonce & Promotions"
+      >
+        <form onSubmit={handleSaveBanner} className="space-y-4">
+          <p className="text-xs text-stone-500 leading-relaxed">
+            Affichez un message promotionnel ou une annonce en haut du menu accessible par vos clients (ex: offres spéciales, happy hour, plat offert, événement du jour).
+          </p>
+
+          <div className="flex items-center gap-2.5 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-[#2C2622] dark:bg-[#141210]">
+            <input
+              type="checkbox"
+              id="promo-active-toggle"
+              checked={promoBannerActive}
+              onChange={(e) => setPromoBannerActive(e.target.checked)}
+              className="rounded text-brand-600 focus:ring-brand-500 h-4 w-4"
+            />
+            <label htmlFor="promo-active-toggle" className="text-xs font-bold text-stone-900 dark:text-white cursor-pointer">
+              Activer l'affichage de la bannière sur votre menu en ligne
+            </label>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase text-stone-700 dark:text-stone-300 mb-1.5">
+              Texte de votre annonce / promotion
+            </label>
+            <textarea
+              value={promoBanner}
+              onChange={(e) => setPromoBanner(e.target.value)}
+              placeholder="Ex: Ce vendredi soir : 1 boisson offerte pour tout plat commandé !"
+              rows={3}
+              className="w-full rounded-lg border border-[#EADBCE] bg-white p-3 text-xs text-stone-900 focus:border-brand-600 focus:outline-none dark:border-[#2C2622] dark:bg-[#1A1715] dark:text-white"
+            />
+          </div>
+
+          {promoBanner && (
+            <div className="rounded-xl border border-[#FFB26B]/50 bg-gradient-to-r from-[#FFE6C7] to-[#FAF6F1] p-3 text-xs text-[#8A6F5A] dark:from-[#201C18] dark:to-[#1A1715] dark:text-[#FFE6C7]">
+              <span className="font-bold text-brand-700 dark:text-brand-400 uppercase text-[10px] tracking-wider block mb-0.5">
+                Aperçu pour vos clients :
+              </span>
+              <p className="font-medium text-xs flex items-center gap-1.5">
+                <Flame className="h-4 w-4 text-brand-600 shrink-0" />
+                <span>{promoBanner}</span>
+              </p>
+            </div>
+          )}
+
+          <div className="mt-6 flex items-center justify-between pt-2">
+            <div>
+              {bannerSaved && (
+                <span className="flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Bannière enregistrée !
+                </span>
+              )}
+            </div>
+
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setBannerModalOpen(false)}
+              >
+                Fermer
+              </Button>
+              <Button
+                type="submit"
+                loading={savingBanner}
+                className="bg-brand-600 hover:bg-brand-700 text-white"
+              >
+                Enregistrer l'annonce
+              </Button>
+            </div>
           </div>
         </form>
       </Modal>

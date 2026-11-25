@@ -3,6 +3,7 @@ import { AdminLayout } from '@/components/layout/AdminLayout'
 import { MasterLayout } from '@/components/layout/MasterLayout'
 import { ClientLayout } from '@/components/layout/ClientLayout'
 import { LoginPage, ProtectedRoute, MasterProtectedRoute } from '@/pages/auth/LoginPage'
+import { ResetPasswordPage } from '@/pages/auth/ResetPasswordPage'
 import { MasterDashboardPage } from '@/pages/master/MasterDashboardPage'
 import { MasterSettingsPage } from '@/pages/master/MasterSettingsPage'
 import { DashboardPage } from '@/pages/admin/DashboardPage'
@@ -12,7 +13,6 @@ import { MenuPage } from '@/pages/admin/MenuPage'
 import { HistoryPage } from '@/pages/admin/HistoryPage'
 import { SettingsPage } from '@/pages/admin/SettingsPage'
 import { NotificationsPage } from '@/pages/admin/NotificationsPage'
-import { AccountPage } from '@/pages/admin/AccountPage'
 import { DeliveryPage } from '@/pages/admin/DeliveryPage'
 import { ClientMenuPage } from '@/pages/client/ClientMenuPage'
 import { ClientCartPage } from '@/pages/client/ClientCartPage'
@@ -38,6 +38,9 @@ export function AppRoutes() {
           )
         }
       />
+
+      {/* Réinitialisation de mot de passe */}
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
 
       {/* Redirection /master/login vers /login */}
       <Route path="/master/login" element={<Navigate to="/login" replace />} />
@@ -71,7 +74,7 @@ export function AppRoutes() {
         <Route path="history" element={<HistoryPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
-        <Route path="account" element={<AccountPage />} />
+        <Route path="account" element={<Navigate to="/admin/settings?section=account" replace />} />
         <Route path="delivery" element={<DeliveryPage />} />
       </Route>
 

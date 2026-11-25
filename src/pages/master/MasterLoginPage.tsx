@@ -51,8 +51,8 @@ export function MasterLoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-white p-4 dark:bg-[#0d0d0d]">
-      <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-8 shadow-sm dark:border-[#262626] dark:bg-[#141414]">
+    <div className="flex min-h-screen items-center justify-center bg-[#FAF6F1] p-4 dark:bg-[#12100E]">
+      <div className="w-full max-w-md rounded-xl border border-[#EADBCE] bg-white p-8 shadow-sm dark:border-[#2C2622] dark:bg-[#1A1715]">
         <div className="mb-6 text-center">
           <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-xl bg-brand-600 text-white font-bold">
             <Shield className="h-7 w-7" />
@@ -61,7 +61,7 @@ export function MasterLoginPage() {
             Connexion Master
           </h1>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            Espace Super Admin — {config.app.name}
+            Espace Super Admin : {config.app.name}
           </p>
         </div>
 

@@ -2,9 +2,9 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import { AdminPageHeader } from '@/components/layout/AdminLayout'
 import { OrderCard } from '@/components/orders/OrderCard'
 import { useAuthStore } from '@/stores/authStore'
-import { fetchOrders, updateOrderStatus, subscribeToOrders } from '@/services/api'
+import { fetchOrders, updateOrderStatus, subscribeToOrders, updateOrderPayment } from '@/services/api'
 import { soundNotifier } from '@/lib/audio'
-import type { Order, OrderStatus } from '@/types'
+import type { Order, OrderStatus, PaymentMethod, PaymentStatus } from '@/types'
 import { ORDER_STATUS_LABELS } from '@/types'
 import { ShoppingBag, Volume2, VolumeX, RefreshCw } from 'lucide-react'
 
@@ -12,7 +12,7 @@ export function OrdersPage() {
   const restaurant = useAuthStore((s) => s.restaurant)
   const [orders, setOrders] = useState<Order[]>([])
   const [filter, setFilter] = useState<OrderStatus | 'all'>('all')
-  const [soundEnabled, setSoundEnabled] = useState(true)
+  const [soundEnabled, setSoundEnabled] = useState(false)
   const [newOrderAlert, setNewOrderAlert] = useState(false)
   const [loading, setLoading] = useState(false)
   const previousCountRef = useRef<number>(0)
@@ -69,7 +69,14 @@ export function OrdersPage() {
       prev.map((o) => (o.id === orderId ? { ...o, status } : o))
     )
     await updateOrderStatus(orderId, status, restaurant.id)
-    soundNotifier.playActionSuccessSound()
+  }
+
+  const handlePaymentChange = async (orderId: string, paymentStatus: PaymentStatus, paymentMethod?: PaymentMethod) => {
+    if (!restaurant) return
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, payment_status: paymentStatus, payment_method: paymentMethod || o.payment_method } : o))
+    )
+    await updateOrderPayment(orderId, restaurant.id, paymentStatus, paymentMethod)
   }
 
   const filtered = filter === 'all' ? orders : orders.filter((o) => o.status === filter)
@@ -162,6 +169,7 @@ export function OrdersPage() {
               order={order}
               isAdmin
               onStatusChange={handleStatusChange}
+              onPaymentChange={handlePaymentChange}
             />
           ))}
           {filtered.length === 0 && (

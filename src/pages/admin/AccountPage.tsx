@@ -24,13 +24,13 @@ export function AccountPage() {
         <Card>
           <CardTitle>Profil</CardTitle>
           <div className="mt-4 space-y-3">
-            <div className="flex items-center gap-3">
-              <div className="rounded-full bg-brand-100 p-3 dark:bg-brand-900/30">
-                <User className="h-6 w-6 text-brand-600" />
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-gray-200 bg-gray-50 text-gray-800 dark:border-[#2a2a2a] dark:bg-[#181818] dark:text-gray-200">
+                <User className="h-5 w-5 stroke-[1.75]" />
               </div>
               <div>
-                <p className="font-semibold">{restaurant?.name || 'Restaurant'}</p>
-                <p className="flex items-center gap-1 text-sm text-gray-500">
+                <p className="font-semibold text-gray-900 dark:text-white">{restaurant?.name || 'Restaurant'}</p>
+                <p className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
                   <Mail className="h-3.5 w-3.5" />
                   {user?.email}
                 </p>

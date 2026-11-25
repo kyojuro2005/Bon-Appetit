@@ -1,6 +1,6 @@
-import { UtensilsCrossed, Edit2, Trash2, CheckCircle2, XCircle } from 'lucide-react'
+import { UtensilsCrossed, Edit2, Trash2, CheckCircle2, XCircle, Flame } from 'lucide-react'
 import type { MenuItem } from '@/types'
-import { formatPrice } from '@/lib/utils'
+import { formatPrice, getItemDiscountPercent } from '@/lib/utils'
 import { Card } from '@/components/ui/Card'
 
 interface MenuItemCardProps {
@@ -20,6 +20,9 @@ export function MenuItemCard({
   onToggleAvailability,
   showActions,
 }: MenuItemCardProps) {
+  const isPromoActive = Boolean(item.is_promo && item.promo_price && item.promo_price > 0 && item.promo_price < item.price)
+  const discount = getItemDiscountPercent(item)
+
   return (
     <Card
       className={`flex gap-4 transition-all ${
@@ -38,6 +41,14 @@ export function MenuItemCard({
         ) : (
           <div className="flex h-full w-full items-center justify-center text-gray-400">
             <UtensilsCrossed className="h-8 w-8" />
+          </div>
+        )}
+
+        {/* Badge Promotion */}
+        {isPromoActive && item.is_available && (
+          <div className="absolute top-1 left-1 flex items-center gap-0.5 rounded-md bg-brand-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white shadow-sm">
+            <Flame className="h-2.5 w-2.5" />
+            <span>{item.promo_label || (discount ? `-${discount}%` : 'PROMO')}</span>
           </div>
         )}
 
@@ -71,9 +82,25 @@ export function MenuItemCard({
 
         {/* Prix et Actions */}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 dark:border-[#262626] pt-2">
-          <span className="font-bold text-brand-600 dark:text-brand-400">
-            {formatPrice(item.price)}
-          </span>
+          {isPromoActive ? (
+            <div className="flex items-baseline gap-1.5">
+              <span className="font-bold text-brand-600 dark:text-brand-400">
+                {formatPrice(item.promo_price!)}
+              </span>
+              <span className="text-[11px] text-stone-400 line-through">
+                {formatPrice(item.price)}
+              </span>
+              {discount && (
+                <span className="rounded bg-[#FFE6C7] px-1 py-0.2 text-[9px] font-bold text-[#8A6F5A] dark:bg-[#2C2622] dark:text-[#FFE6C7]">
+                  -{discount}%
+                </span>
+              )}
+            </div>
+          ) : (
+            <span className="font-bold text-brand-600 dark:text-brand-400">
+              {formatPrice(item.price)}
+            </span>
+          )}
 
           {showActions && (
             <div className="flex items-center gap-1.5">

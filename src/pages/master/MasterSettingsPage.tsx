@@ -56,7 +56,7 @@ export function MasterSettingsPage() {
               </div>
               <div>
                 <p className="text-xs font-semibold text-gray-900 dark:text-white">Thème Clair</p>
-                <p className="text-[10px] text-gray-500">Blanc (#FFFFFF) + Rouge plat</p>
+                <p className="text-[10px] text-gray-500">Écru (#FAF6F1) + Terracotta</p>
               </div>
             </div>
             {theme === 'light' && <Check className="h-4 w-4 text-brand-600" />}
@@ -76,7 +76,7 @@ export function MasterSettingsPage() {
               </div>
               <div>
                 <p className="text-xs font-semibold text-gray-900 dark:text-white">Thème Sombre</p>
-                <p className="text-[10px] text-gray-400">Noir (#0D0D0D) + Rouge vif</p>
+                <p className="text-[10px] text-gray-400">Café nuit (#12100E) + Terracotta</p>
               </div>
             </div>
             {theme === 'dark' && <Check className="h-4 w-4 text-brand-500" />}

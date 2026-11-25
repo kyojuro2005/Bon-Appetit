@@ -111,32 +111,26 @@ export function HistoryPage() {
       <div className="p-4 lg:p-8 space-y-6">
         {/* Cartes de statistiques rapides */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <Card className="flex items-center gap-3">
-            <div className="rounded-lg bg-brand-50 p-2 dark:bg-brand-950/30">
-              <ShoppingBag className="h-5 w-5 text-brand-600 dark:text-brand-400" />
-            </div>
+          <Card className="flex items-center justify-between">
             <div>
-              <p className="text-xs text-gray-500">Total commandes</p>
-              <p className="text-lg font-bold">{filtered.length}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">Total commandes</p>
+              <p className="mt-1 text-xl font-bold text-gray-900 dark:text-white">{filtered.length}</p>
             </div>
+            <ShoppingBag className="h-5 w-5 text-gray-400 dark:text-gray-500 stroke-[1.75]" />
           </Card>
-          <Card className="flex items-center gap-3">
-            <div className="rounded-lg bg-emerald-50 p-2 dark:bg-emerald-950/30">
-              <TrendingUp className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-            </div>
+          <Card className="flex items-center justify-between">
             <div>
-              <p className="text-xs text-gray-500">Revenus</p>
-              <p className="text-sm font-bold">{formatPrice(totalRevenue)}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">Revenus</p>
+              <p className="mt-1 text-base font-bold text-emerald-600 dark:text-emerald-400">{formatPrice(totalRevenue)}</p>
             </div>
+            <TrendingUp className="h-5 w-5 text-emerald-600 dark:text-emerald-500 stroke-[1.75]" />
           </Card>
-          <Card className="flex items-center gap-3 col-span-2 sm:col-span-1">
-            <div className="rounded-lg bg-indigo-50 p-2 dark:bg-indigo-950/30">
-              <Calendar className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
-            </div>
+          <Card className="flex items-center justify-between col-span-2 sm:col-span-1">
             <div>
-              <p className="text-xs text-gray-500">Panier moyen</p>
-              <p className="text-sm font-bold">{formatPrice(avgOrder)}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">Panier moyen</p>
+              <p className="mt-1 text-base font-bold text-gray-900 dark:text-white">{formatPrice(avgOrder)}</p>
             </div>
+            <Calendar className="h-5 w-5 text-gray-400 dark:text-gray-500 stroke-[1.75]" />
           </Card>
         </div>
 

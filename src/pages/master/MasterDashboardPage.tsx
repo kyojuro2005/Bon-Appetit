@@ -14,6 +14,8 @@ import {
   User,
   ShieldAlert,
   ExternalLink,
+  Clock,
+  CalendarPlus,
 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
@@ -23,9 +25,10 @@ import {
   createRestaurantByMaster,
   toggleRestaurantActiveStatus,
   deleteRestaurantByMaster,
+  extendRestaurantSubscriptionByMaster,
 } from '@/services/api'
 import type { Restaurant, SubscriptionStatus } from '@/types'
-import { SUBSCRIPTION_STATUS_COLORS, SUBSCRIPTION_STATUS_LABELS } from '@/types'
+import { SUBSCRIPTION_STATUS_COLORS, SUBSCRIPTION_STATUS_LABELS, SUBSCRIPTION_PLANS_CONFIG } from '@/types'
 
 export function MasterDashboardPage() {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([])
@@ -37,6 +40,10 @@ export function MasterDashboardPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [isSuspendModalOpen, setIsSuspendModalOpen] = useState(false)
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
+  const [isExtendModalOpen, setIsExtendModalOpen] = useState(false)
+  const [restaurantToExtend, setRestaurantToExtend] = useState<Restaurant | null>(null)
+  const [extendDays, setExtendDays] = useState<number>(30)
+  const [extendLoading, setExtendLoading] = useState(false)
   const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null)
 
   // Form states for Add Restaurant
@@ -172,6 +179,28 @@ export function MasterDashboardPage() {
     setMandatoryReason('')
     setActionError('')
     setIsDeleteModalOpen(true)
+  }
+
+  const handleOpenExtendModal = (restaurant: Restaurant) => {
+    setRestaurantToExtend(restaurant)
+    setExtendDays(30)
+    setIsExtendModalOpen(true)
+  }
+
+  const handleExtendSubscription = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!restaurantToExtend) return
+    setExtendLoading(true)
+    try {
+      await extendRestaurantSubscriptionByMaster(restaurantToExtend.id, extendDays)
+      setIsExtendModalOpen(false)
+      setRestaurantToExtend(null)
+      await loadRestaurants()
+    } catch (err: any) {
+      console.error('Erreur prolongation master:', err)
+    } finally {
+      setExtendLoading(false)
+    }
   }
 
   const handleDeleteRestaurant = async (e: React.FormEvent) => {
@@ -410,16 +439,64 @@ export function MasterDashboardPage() {
                       </div>
                     </td>
 
-                    {/* Subscription Status */}
+                    {/* Subscription Status & Expiry */}
                     <td className="px-3.5 py-2.5">
-                      <span
-                        className={`inline-flex items-center rounded px-2 py-0.5 text-[10px] font-semibold ${
-                          SUBSCRIPTION_STATUS_COLORS[resto.subscription_status] ||
-                          'bg-gray-100 text-gray-700'
-                        }`}
-                      >
-                        {SUBSCRIPTION_STATUS_LABELS[resto.subscription_status] || resto.subscription_status}
-                      </span>
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`inline-flex items-center rounded px-2 py-0.5 text-[10px] font-semibold ${
+                              SUBSCRIPTION_STATUS_COLORS[resto.subscription_status] ||
+                              'bg-gray-100 text-gray-700'
+                            }`}
+                          >
+                            {resto.subscription_plan
+                              ? SUBSCRIPTION_PLANS_CONFIG[resto.subscription_plan]?.name || resto.subscription_plan
+                              : SUBSCRIPTION_STATUS_LABELS[resto.subscription_status] || resto.subscription_status}
+                          </span>
+
+                          {/* Statut Alerte J-5 / Grâce / Expiré */}
+                          {(() => {
+                            if (!resto.subscription_ends_at) return null
+                            const endsDate = new Date(resto.subscription_ends_at)
+                            const now = new Date()
+                            const daysLeft = Math.ceil((endsDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+
+                            if (daysLeft < -3) {
+                              return (
+                                <span className="rounded bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 px-1.5 py-0.2 text-[9px] font-bold">
+                                  Bloqué Paywall
+                                </span>
+                              )
+                            } else if (daysLeft <= 0) {
+                              return (
+                                <span className="rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 px-1.5 py-0.2 text-[9px] font-bold">
+                                  Grâce 3j
+                                </span>
+                              )
+                            } else if (daysLeft <= 5) {
+                              return (
+                                <span className="rounded bg-yellow-100 text-yellow-800 dark:bg-yellow-950/60 dark:text-yellow-300 px-1.5 py-0.2 text-[9px] font-bold">
+                                  Alerte J-{daysLeft}
+                                </span>
+                              )
+                            }
+                            return null
+                          })()}
+                        </div>
+
+                        {resto.subscription_ends_at && (
+                          <div className="flex items-center gap-1 text-[10px] text-gray-500 dark:text-gray-400">
+                            <Clock className="h-2.5 w-2.5" />
+                            <span>
+                              Fin : {new Date(resto.subscription_ends_at).toLocaleDateString('fr-FR', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: 'numeric',
+                              })}
+                            </span>
+                          </div>
+                        )}
+                      </div>
                     </td>
 
                     {/* Active / Suspended State */}
@@ -456,6 +533,14 @@ export function MasterDashboardPage() {
                     {/* Actions */}
                     <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1">
+                        <button
+                          onClick={() => handleOpenExtendModal(resto)}
+                          className="rounded p-1 text-xs text-brand-600 hover:bg-brand-50 dark:hover:bg-brand-950/30 transition-colors"
+                          title="Prolonger l'abonnement (+30j, +90j, +1 an)"
+                        >
+                          <CalendarPlus className="h-3.5 w-3.5" />
+                        </button>
+
                         <button
                           onClick={() => openSuspendModal(resto)}
                           className={`rounded p-1 text-xs transition-colors ${
@@ -690,6 +775,71 @@ export function MasterDashboardPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Modal: Prolonger l'abonnement par le Master */}
+      <Modal
+        open={isExtendModalOpen}
+        onClose={() => setIsExtendModalOpen(false)}
+        title={restaurantToExtend ? `Prolonger l'abonnement : ${restaurantToExtend.name}` : 'Prolonger l\'abonnement'}
+      >
+        {restaurantToExtend && (
+          <form onSubmit={handleExtendSubscription} className="space-y-4">
+            <div className="rounded-lg bg-brand-50 p-3 text-xs text-brand-900 dark:bg-brand-950/30 dark:text-brand-300 border border-brand-200 dark:border-brand-900/40">
+              <p className="font-bold">Privilège Super-Admin (Master)</p>
+              <p className="mt-0.5 text-[11px]">
+                Vous pouvez prolonger la période de validité de cet établissement ou lui offrir un délai supplémentaire sans exiger de paiement immédiat.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                Choisir la durée de prolongation
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { days: 14, label: '+14 Jours', desc: 'Prolongation essai' },
+                  { days: 30, label: '+30 Jours (1 Mois)', desc: '15 000 FCFA' },
+                  { days: 90, label: '+90 Jours (Trimestre)', desc: '40 000 FCFA' },
+                  { days: 365, label: '+365 Jours (1 An)', desc: '100 000 FCFA' },
+                ].map((opt) => (
+                  <button
+                    key={opt.days}
+                    type="button"
+                    onClick={() => setExtendDays(opt.days)}
+                    className={`rounded-lg border p-2.5 text-left transition-all ${
+                      extendDays === opt.days
+                        ? 'border-brand-600 bg-brand-50 text-brand-900 dark:border-brand-500 dark:bg-brand-950/40 dark:text-brand-200'
+                        : 'border-gray-200 bg-white hover:border-gray-300 dark:border-[#262626] dark:bg-[#161616] dark:text-gray-300'
+                    }`}
+                  >
+                    <p className="text-xs font-bold">{opt.label}</p>
+                    <p className="text-[10px] text-gray-500 dark:text-gray-400 mt-0.5">{opt.desc}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100 dark:border-[#202020]">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setIsExtendModalOpen(false)}
+              >
+                Annuler
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                loading={extendLoading}
+                className="bg-brand-600 hover:bg-brand-700 text-white"
+              >
+                Appliquer la prolongation
+              </Button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   )

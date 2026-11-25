@@ -126,8 +126,8 @@ export function ClientNotificationsPage() {
               className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-[#262626] dark:bg-[#141414] transition-all"
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-full bg-gray-100 dark:bg-[#202020]">
+                <div className="flex items-center gap-2.5">
+                  <div className="shrink-0">
                     {getStatusIcon(order.status)}
                   </div>
                   <div>
