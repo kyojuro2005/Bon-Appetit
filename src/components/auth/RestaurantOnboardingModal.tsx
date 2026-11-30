@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import {
   ArrowRight,
   ArrowLeft,
@@ -23,10 +23,13 @@ import { PaymentModal } from '@/components/payment/PaymentModal'
 import { formatPrice } from '@/lib/utils'
 import { soundNotifier } from '@/lib/audio'
 import {
-  signUpWithOnboarding,
+  signUpStep1,
+  createRestaurantAfterVerification,
+  signIn,
   resendConfirmationEmail,
   type RestaurantOnboardingPayload,
 } from '@/services/api'
+import { supabase } from '@/lib/supabase'
 import {
   SUBSCRIPTION_PLANS_CONFIG,
   type SubscriptionPlan,
@@ -37,25 +40,47 @@ interface RestaurantOnboardingModalProps {
   open: boolean
   onClose: () => void
   onSuccess: (user: any, restaurant: Restaurant) => void
+  initialStep?: 1 | 2
+  verifiedUser?: any
+  initialOwnerName?: string
+  initialEmail?: string
 }
 
 export function RestaurantOnboardingModal({
   open,
   onClose,
   onSuccess,
+  initialStep = 1,
+  verifiedUser = null,
+  initialOwnerName = '',
+  initialEmail = '',
 }: RestaurantOnboardingModalProps) {
-  const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1)
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(initialStep)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [awaitingEmailConfirm, setAwaitingEmailConfirm] = useState(false)
   const [resendingEmail, setResendingEmail] = useState(false)
   const [resendSuccess, setResendSuccess] = useState(false)
+  const [checkingConfirm, setCheckingConfirm] = useState(false)
+  const [localVerifiedUser, setLocalVerifiedUser] = useState<any>(verifiedUser)
 
   // ÉTAPE 1 : Responsable
-  const [ownerName, setOwnerName] = useState('')
-  const [email, setEmail] = useState('')
+  const [ownerName, setOwnerName] = useState(initialOwnerName)
+  const [email, setEmail] = useState(initialEmail)
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+
+  useEffect(() => {
+    if (open) {
+      if (verifiedUser || initialStep === 2) {
+        setCurrentStep(2)
+        setAwaitingEmailConfirm(false)
+        setLocalVerifiedUser(verifiedUser)
+        if (initialOwnerName) setOwnerName(initialOwnerName)
+        if (initialEmail) setEmail(initialEmail)
+      }
+    }
+  }, [open, initialStep, verifiedUser, initialOwnerName, initialEmail])
 
   // ÉTAPE 2 : Établissement
   const [restaurantName, setRestaurantName] = useState('')
@@ -149,14 +174,35 @@ export function RestaurantOnboardingModal({
   }
 
   // Navigation étapes
-  const handleNextStep = () => {
+  const handleNextStep = async () => {
     setError('')
     if (currentStep === 1) {
       if (!ownerName.trim()) return setError('Le nom du responsable est requis.')
-      if (!email.trim() || !email.includes('@')) return setError('Adresse email valide requise.')
+      const cleanEmail = email.trim().toLowerCase()
+      if (!cleanEmail || !cleanEmail.includes('@')) return setError('Adresse email valide requise.')
       if (password.length < 6) return setError('Le mot de passe doit comporter au moins 6 caractères.')
       if (password !== confirmPassword) return setError('Les mots de passe ne correspondent pas.')
-      setCurrentStep(2)
+
+      setLoading(true)
+      try {
+        localStorage.setItem(
+          'bon-appetit-onboarding-draft',
+          JSON.stringify({ ownerName: ownerName.trim(), email: cleanEmail })
+        )
+        const { data, error: step1Err } = await signUpStep1(cleanEmail, password)
+        if (step1Err) throw step1Err
+
+        if (data?.needsEmailConfirmation) {
+          setAwaitingEmailConfirm(true)
+        } else if (data?.user) {
+          setLocalVerifiedUser(data.user)
+          setCurrentStep(2)
+        }
+      } catch (err: any) {
+        setError(err?.message || "Impossible de vérifier votre compte.")
+      } finally {
+        setLoading(false)
+      }
     } else if (currentStep === 2) {
       if (!restaurantName.trim()) return setError("Le nom de l'établissement est requis.")
       setCurrentStep(3)
@@ -226,10 +272,9 @@ export function RestaurantOnboardingModal({
 
     const firstAdditional = additionalPayments[0]
 
-    const payload: RestaurantOnboardingPayload = {
-      email: email.trim().toLowerCase(),
-      password,
-      ownerName: ownerName.trim(),
+    const payload: Omit<RestaurantOnboardingPayload, 'password'> = {
+      email: (email || initialEmail || localVerifiedUser?.email || '').trim().toLowerCase(),
+      ownerName: (ownerName || initialOwnerName || 'Gérant').trim(),
       restaurantName: restaurantName.trim(),
       slogan: slogan.trim() || undefined,
       description: description.trim() || undefined,
@@ -249,15 +294,21 @@ export function RestaurantOnboardingModal({
     }
 
     try {
-      const { data, error: err } = await signUpWithOnboarding(payload)
+      const { data: userData } = await supabase.auth.getUser()
+      const activeUser = localVerifiedUser || verifiedUser || userData?.user
+      if (!activeUser) {
+        throw new Error('Session expirée. Veuillez confirmer votre email ou vous reconnecter.')
+      }
+
+      const { data: createdResto, error: err } = await createRestaurantAfterVerification(
+        activeUser.id,
+        payload
+      )
       if (err) throw err
-      if (data?.user && data?.restaurant) {
+      if (createdResto) {
+        localStorage.removeItem('bon-appetit-onboarding-draft')
         soundNotifier.playActionSuccessSound()
-        if (data.needsEmailConfirmation) {
-          setAwaitingEmailConfirm(true)
-        } else {
-          onSuccess(data.user, data.restaurant)
-        }
+        onSuccess(activeUser, createdResto)
       }
     } catch (err: any) {
       setError(err.message || "Erreur lors de la création de l'établissement.")
@@ -292,16 +343,22 @@ export function RestaurantOnboardingModal({
           </div>
           <div className="space-y-1.5">
             <h3 className="text-base font-bold text-gray-900 dark:text-white">
-              Vérifiez votre boîte mail
+              Vérifiez votre adresse email
             </h3>
             <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
-              Votre restaurant <strong>{restaurantName}</strong> a bien été créé. Un lien de confirmation a été envoyé à{' '}
+              Un email de confirmation vient d’être envoyé à{' '}
               <strong className="text-brand-600 dark:text-brand-400">{email.trim().toLowerCase()}</strong>.
             </p>
             <p className="text-[11px] text-gray-500">
-              Cliquez sur le lien reçu par email pour valider votre adresse avant de vous connecter.
+              Ouvrez votre boîte mail et cliquez sur le lien pour valider votre adresse. Vous pourrez ensuite poursuivre avec l’étape 2 (Établissement).
             </p>
           </div>
+
+          {error && (
+            <div className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-400">
+              {error}
+            </div>
+          )}
 
           {resendSuccess && (
             <div className="rounded-lg bg-emerald-50 p-2.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300">
@@ -312,14 +369,32 @@ export function RestaurantOnboardingModal({
           <div className="flex flex-col gap-2 pt-2">
             <Button
               type="button"
-              onClick={() => {
-                setAwaitingEmailConfirm(false)
-                setResendSuccess(false)
-                onClose()
+              loading={checkingConfirm}
+              onClick={async () => {
+                setCheckingConfirm(true)
+                setError('')
+                try {
+                  const { data, error: signInErr } = await signIn(email.trim().toLowerCase(), password)
+                  if (signInErr) {
+                    if (signInErr.message?.includes('Email not confirmed')) {
+                      setError("Votre email n'est pas encore confirmé. Veuillez cliquer sur le lien reçu par mail.")
+                    } else {
+                      setError(signInErr.message)
+                    }
+                    return
+                  }
+                  if (data?.user) {
+                    setLocalVerifiedUser(data.user)
+                    setAwaitingEmailConfirm(false)
+                    setCurrentStep(2)
+                  }
+                } finally {
+                  setCheckingConfirm(false)
+                }
               }}
               className="w-full bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs"
             >
-              Aller à la connexion
+              J'ai cliqué sur le lien, continuer
             </Button>
             <Button
               type="button"
@@ -428,7 +503,11 @@ export function RestaurantOnboardingModal({
           </div>
 
           <div className="flex justify-end pt-3">
-            <Button onClick={handleNextStep} className="bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs">
+            <Button
+              onClick={handleNextStep}
+              loading={loading}
+              className="bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs"
+            >
               <span>Continuer</span>
               <ArrowRight className="h-3.5 w-3.5 ml-1.5" />
             </Button>

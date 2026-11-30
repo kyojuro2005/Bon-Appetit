@@ -126,6 +126,86 @@ export interface RestaurantOnboardingPayload {
   subscriptionPlan?: SubscriptionPlan
 }
 
+export async function signUpStep1(email: string, password: string) {
+  const { data, error } = await supabase.auth.signUp({
+    email,
+    password,
+    options: {
+      emailRedirectTo: `${window.location.origin}/login?onboarding_step=2`,
+    },
+  })
+  if (error || !data?.user) {
+    return { data: null, error: error || new Error("Impossible de créer le compte utilisateur.") }
+  }
+  if (data.user.identities && data.user.identities.length === 0) {
+    return {
+      data: null,
+      error: new Error(
+        "Cette adresse email est déjà enregistrée. Veuillez vous connecter directement avec ce compte ou utiliser une autre adresse email."
+      ),
+    }
+  }
+  if (data.session) {
+    await supabase.auth.setSession(data.session)
+  }
+  return {
+    data: {
+      user: data.user,
+      session: data.session,
+      needsEmailConfirmation: !data.session,
+    },
+    error: null,
+  }
+}
+
+export async function createRestaurantAfterVerification(
+  userId: string,
+  payload: Omit<RestaurantOnboardingPayload, 'password'>
+) {
+  const now = new Date()
+  const plan = payload.subscriptionPlan || 'trial'
+  const durationDays = SUBSCRIPTION_PLANS_CONFIG[plan]?.durationDays || 14
+  const endsAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000)
+  const graceEndsAt = new Date(endsAt.getTime() + 2 * 24 * 60 * 60 * 1000)
+
+  const slug = `${generateSlug(payload.restaurantName)}-${userId.slice(0, 8)}`
+  const { data: restaurant, error: restError } = await supabase
+    .from('restaurants')
+    .insert({
+      owner_id: userId,
+      name: payload.restaurantName,
+      slug,
+      slogan: payload.slogan || null,
+      description: payload.description || null,
+      owner_name: payload.ownerName,
+      owner_phone: payload.paymentPhonePrimary || null,
+      owner_email: payload.email,
+      city: payload.city || 'Lomé',
+      district: payload.district || null,
+      landmark: payload.landmark || null,
+      latitude: payload.latitude || null,
+      longitude: payload.longitude || null,
+      payment_phone_primary: payload.paymentPhonePrimary || null,
+      payment_phone_secondary: payload.paymentPhoneSecondary || null,
+      payment_operator_primary: payload.paymentOperatorPrimary || 'mixx',
+      payment_operator_secondary: payload.paymentOperatorSecondary || null,
+      payment_card_number: payload.paymentCardNumber || null,
+      payment_card_expiry: payload.paymentCardExpiry || null,
+      payment_card_holder: payload.paymentCardHolder || null,
+      subscription_status: plan === 'trial' ? 'trial' : 'active',
+      subscription_plan: plan,
+      subscription_started_at: now.toISOString(),
+      subscription_ends_at: endsAt.toISOString(),
+      grace_period_ends_at: graceEndsAt.toISOString(),
+      is_active: true,
+    })
+    .select()
+    .single()
+
+  if (restError) return { data: null, error: restError }
+  return { data: restaurant, error: null }
+}
+
 export async function signUpWithOnboarding(payload: RestaurantOnboardingPayload) {
   const { data, error } = await supabase.auth.signUp({
     email: payload.email,

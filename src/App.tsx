@@ -26,6 +26,7 @@ import { usePwaStore, type BeforeInstallPromptEvent } from '@/stores/pwaStore'
 
 export function AppRoutes() {
   const user = useAuthStore((s) => s.user)
+  const restaurant = useAuthStore((s) => s.restaurant)
   const isMaster = useAuthStore((s) => s.isMaster)
   const setDeferredPrompt = usePwaStore((s) => s.setDeferredPrompt)
   const setIsInstalled = usePwaStore((s) => s.setIsInstalled)
@@ -54,7 +55,7 @@ export function AppRoutes() {
       <Route
         path="/login"
         element={
-          user ? (
+          user && (isMaster || restaurant) ? (
             isMaster ? <Navigate to="/master" replace /> : <Navigate to="/admin" replace />
           ) : (
             <LoginPage />
@@ -117,7 +118,7 @@ export function AppRoutes() {
         path="*"
         element={
           <Navigate
-            to={user ? (isMaster ? '/master' : '/admin') : '/login'}
+            to={user ? (isMaster ? '/master' : restaurant ? '/admin' : '/login') : '/login'}
             replace
           />
         }

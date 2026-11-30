@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { AlertCircle, Lock, ArrowLeft, CheckCircle2 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { AppLogo } from '@/components/ui/AppLogo'
-import { signIn, resetPassword, resendConfirmationEmail } from '@/services/api'
+import { signIn, resetPassword, resendConfirmationEmail, fetchRestaurantByOwner } from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
 import { usePwaStore } from '@/stores/pwaStore'
 import { config } from '@/config'
@@ -28,8 +28,27 @@ export function LoginPage() {
   const [resetSuccess, setResetSuccess] = useState(false)
   const [resetError, setResetError] = useState('')
 
-  const { setUser, setRestaurant } = useAuthStore()
+  const { user, restaurant, isMaster, setUser, setRestaurant } = useAuthStore()
   const navigate = useNavigate()
+
+  const [onboardingDraft, setOnboardingDraft] = useState<{ ownerName?: string; email?: string }>({})
+  const [onboardingInitialStep, setOnboardingInitialStep] = useState<1 | 2>(1)
+
+  // Si l'utilisateur vient de confirmer son email (session active mais pas encore de restaurant), reprendre à l'étape 2
+  useEffect(() => {
+    if (user && !isMaster && !restaurant) {
+      try {
+        const raw = localStorage.getItem('bon-appetit-onboarding-draft')
+        if (raw) {
+          setOnboardingDraft(JSON.parse(raw))
+        }
+      } catch {
+        // ignore
+      }
+      setOnboardingInitialStep(2)
+      setOnboardingOpen(true)
+    }
+  }, [user, isMaster, restaurant])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -50,7 +69,15 @@ export function LoginPage() {
         if (isMasterEmail) {
           navigate('/master')
         } else {
-          navigate('/admin')
+          const existingResto = await fetchRestaurantByOwner(data.user.id)
+          if (existingResto) {
+            setRestaurant(existingResto)
+            navigate('/admin')
+          } else {
+            // Email vérifié mais étapes 2-4 pas encore terminées -> reprendre à l'étape 2
+            setOnboardingInitialStep(2)
+            setOnboardingOpen(true)
+          }
         }
       }
     } catch (err) {
@@ -287,10 +314,14 @@ export function LoginPage() {
       <RestaurantOnboardingModal
         open={onboardingOpen}
         onClose={() => setOnboardingOpen(false)}
-        onSuccess={(user, restaurant) => {
+        initialStep={onboardingInitialStep}
+        verifiedUser={user}
+        initialOwnerName={onboardingDraft.ownerName || ''}
+        initialEmail={onboardingDraft.email || user?.email || ''}
+        onSuccess={(loggedUser, createdResto) => {
           setOnboardingOpen(false)
-          setUser(user)
-          setRestaurant(restaurant)
+          setUser(loggedUser)
+          setRestaurant(createdResto)
           usePwaStore.getState().setJustSignedUp(true)
           navigate('/admin')
         }}
@@ -348,6 +379,8 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   if (!user) return <Navigate to="/login" replace />
   // Règle stricte de cloisonnement : le compte Master ne peut PAS accéder au dashboard restaurant
   if (isMaster) return <Navigate to="/master" replace />
+  // Si email confirmé mais onboarding (étapes 2-4) non terminé
+  if (!restaurant) return <Navigate to="/login" replace />
   if (restaurant?.app_lock_password && isLocked) return <LockScreen />
 
   return <>{children}</>
