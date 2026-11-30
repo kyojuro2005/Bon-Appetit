@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/Input'
 import { AppLogo } from '@/components/ui/AppLogo'
 import { signIn, resetPassword } from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
+import { usePwaStore } from '@/stores/pwaStore'
 import { config } from '@/config'
 import { hashPassword } from '@/lib/utils'
 import { RestaurantOnboardingModal } from '@/components/auth/RestaurantOnboardingModal'
@@ -259,6 +260,7 @@ export function LoginPage() {
           setOnboardingOpen(false)
           setUser(user)
           setRestaurant(restaurant)
+          usePwaStore.getState().setJustSignedUp(true)
           navigate('/admin')
         }}
       />

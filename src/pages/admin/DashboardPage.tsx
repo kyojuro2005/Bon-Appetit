@@ -5,7 +5,13 @@ import { AdminPageHeader } from '@/components/layout/AdminLayout'
 import { Card } from '@/components/ui/Card'
 import { MenuItemCard } from '@/components/menu/MenuItemCard'
 import { useAuthStore } from '@/stores/authStore'
-import { fetchMenuItems, fetchOrders, fetchRestaurantRatingSummary, fetchRestaurantReviews } from '@/services/api'
+import {
+  fetchMenuItems,
+  fetchOrders,
+  fetchRestaurantRatingSummary,
+  fetchRestaurantReviews,
+  subscribeToOrders,
+} from '@/services/api'
 import { formatPrice, formatDateTime, isToday } from '@/lib/utils'
 import type { MenuItem, Order, RestaurantReview } from '@/types'
 
@@ -22,13 +28,32 @@ export function DashboardPage() {
     fetchOrders(restaurant.id).then(setOrders)
     fetchRestaurantRatingSummary(restaurant.id).then(setRatingSummary)
     fetchRestaurantReviews(restaurant.id).then(setReviews)
+
+    // Écoute temps réel pour actualiser Revenus du jour, En attente et Validées instantanément
+    const channel = subscribeToOrders(restaurant.id, (updatedOrder) => {
+      setOrders((prev) => {
+        const exists = prev.find((o) => o.id === updatedOrder.id)
+        if (exists) {
+          return prev.map((o) => (o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o))
+        }
+        return [updatedOrder, ...prev]
+      })
+    })
+
+    return () => {
+      channel.unsubscribe()
+    }
   }, [restaurant])
 
   const todayOrders = orders.filter((o) => isToday(o.created_at))
-  const pendingCount = todayOrders.filter((o) => o.status === 'pending').length
-  const validatedCount = todayOrders.filter((o) => o.status === 'validated').length
+  const pendingCount = todayOrders.filter(
+    (o) => o.status === 'pending' || o.status === 'preparing'
+  ).length
+  const validatedCount = todayOrders.filter(
+    (o) => o.status === 'ready' || o.status === 'served' || o.status === 'validated'
+  ).length
   const todayRevenue = todayOrders
-    .filter((o) => o.status === 'validated')
+    .filter((o) => o.status === 'ready' || o.status === 'served' || o.status === 'validated')
     .reduce((sum, o) => sum + o.total_amount, 0)
 
   const stats = [

@@ -16,11 +16,17 @@ import { fr } from 'date-fns/locale'
 import { AdminPageHeader } from '@/components/layout/AdminLayout'
 import { Card, CardTitle } from '@/components/ui/Card'
 import { useAuthStore } from '@/stores/authStore'
-import { fetchOrders } from '@/services/api'
+import { fetchOrders, subscribeToOrders } from '@/services/api'
 import { formatPrice } from '@/lib/utils'
-import type { Order } from '@/types'
+import type { Order, OrderStatus } from '@/types'
 
 const COLORS = ['#f97316', '#22c55e', '#3b82f6', '#ef4444']
+
+const isRevenueStatus = (status: OrderStatus) =>
+  status === 'ready' || status === 'served' || status === 'validated'
+
+const isPendingStatus = (status: OrderStatus) =>
+  status === 'pending' || status === 'preparing'
 
 export function AnalyticsPage() {
   const restaurant = useAuthStore((s) => s.restaurant)
@@ -29,6 +35,20 @@ export function AnalyticsPage() {
   useEffect(() => {
     if (!restaurant) return
     fetchOrders(restaurant.id).then(setOrders)
+
+    const channel = subscribeToOrders(restaurant.id, (updatedOrder) => {
+      setOrders((prev) => {
+        const exists = prev.find((o) => o.id === updatedOrder.id)
+        if (exists) {
+          return prev.map((o) => (o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o))
+        }
+        return [updatedOrder, ...prev]
+      })
+    })
+
+    return () => {
+      channel.unsubscribe()
+    }
   }, [restaurant])
 
   const dailyStats = useMemo(() => {
@@ -41,10 +61,10 @@ export function AnalyticsPage() {
       return {
         date: format(date, 'EEE', { locale: fr }),
         total: dayOrders.length,
-        validated: dayOrders.filter((o) => o.status === 'validated').length,
-        pending: dayOrders.filter((o) => o.status === 'pending').length,
+        validated: dayOrders.filter((o) => isRevenueStatus(o.status)).length,
+        pending: dayOrders.filter((o) => isPendingStatus(o.status)).length,
         revenue: dayOrders
-          .filter((o) => o.status === 'validated')
+          .filter((o) => isRevenueStatus(o.status))
           .reduce((s, o) => s + o.total_amount, 0),
       }
     })
@@ -58,9 +78,9 @@ export function AnalyticsPage() {
 
   const statusBreakdown = useMemo(() => {
     const counts = {
-      pending: todayOrders.filter((o) => o.status === 'pending').length,
+      pending: todayOrders.filter((o) => isPendingStatus(o.status)).length,
       ready: todayOrders.filter((o) => o.status === 'ready').length,
-      validated: todayOrders.filter((o) => o.status === 'validated').length,
+      validated: todayOrders.filter((o) => o.status === 'served' || o.status === 'validated').length,
       reported: todayOrders.filter((o) => o.status === 'reported').length,
     }
     return [
@@ -102,13 +122,13 @@ export function AnalyticsPage() {
           <Card>
             <p className="text-xs text-gray-500">Validées</p>
             <p className="text-2xl font-bold">
-              {todayOrders.filter((o) => o.status === 'validated').length}
+              {todayOrders.filter((o) => isRevenueStatus(o.status)).length}
             </p>
           </Card>
           <Card>
             <p className="text-xs text-gray-500">En attente</p>
             <p className="text-2xl font-bold">
-              {todayOrders.filter((o) => o.status === 'pending').length}
+              {todayOrders.filter((o) => isPendingStatus(o.status)).length}
             </p>
           </Card>
           <Card>
@@ -116,7 +136,7 @@ export function AnalyticsPage() {
             <p className="text-2xl font-bold">
               {formatPrice(
                 todayOrders
-                  .filter((o) => o.status === 'validated')
+                  .filter((o) => isRevenueStatus(o.status))
                   .reduce((s, o) => s + o.total_amount, 0)
               )}
             </p>

@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { AdminLayout } from '@/components/layout/AdminLayout'
 import { MasterLayout } from '@/components/layout/MasterLayout'
@@ -14,16 +15,38 @@ import { HistoryPage } from '@/pages/admin/HistoryPage'
 import { SettingsPage } from '@/pages/admin/SettingsPage'
 import { NotificationsPage } from '@/pages/admin/NotificationsPage'
 import { DeliveryPage } from '@/pages/admin/DeliveryPage'
+import { PricingPage } from '@/pages/admin/PricingPage'
 import { ClientMenuPage } from '@/pages/client/ClientMenuPage'
 import { ClientCartPage } from '@/pages/client/ClientCartPage'
 import { ClientOrdersPage } from '@/pages/client/ClientOrdersPage'
 import { ClientNotificationsPage } from '@/pages/client/ClientNotificationsPage'
 import { ClientSettingsPage } from '@/pages/client/ClientSettingsPage'
 import { useAuthStore } from '@/stores/authStore'
+import { usePwaStore, type BeforeInstallPromptEvent } from '@/stores/pwaStore'
 
 export function AppRoutes() {
   const user = useAuthStore((s) => s.user)
   const isMaster = useAuthStore((s) => s.isMaster)
+  const setDeferredPrompt = usePwaStore((s) => s.setDeferredPrompt)
+  const setIsInstalled = usePwaStore((s) => s.setIsInstalled)
+
+  useEffect(() => {
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault()
+      setDeferredPrompt(e as BeforeInstallPromptEvent)
+    }
+    const handleAppInstalled = () => {
+      setDeferredPrompt(null)
+      setIsInstalled(true)
+    }
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall)
+    window.addEventListener('appinstalled', handleAppInstalled)
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall)
+      window.removeEventListener('appinstalled', handleAppInstalled)
+    }
+  }, [setDeferredPrompt, setIsInstalled])
 
   return (
     <Routes>
@@ -76,14 +99,16 @@ export function AppRoutes() {
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="account" element={<Navigate to="/admin/settings?section=account" replace />} />
         <Route path="delivery" element={<DeliveryPage />} />
+        <Route path="pricing" element={<PricingPage />} />
       </Route>
 
-      {/* Vue Client PWA (4 onglets + Panier) */}
+      {/* Vue Client PWA (5 onglets + Panier) */}
       <Route path="/client/:slug" element={<ClientLayout />}>
         <Route index element={<ClientMenuPage />} />
         <Route path="cart" element={<ClientCartPage />} />
         <Route path="notifications" element={<ClientNotificationsPage />} />
-        <Route path="orders" element={<ClientOrdersPage />} />
+        <Route path="orders" element={<ClientOrdersPage mode="orders" />} />
+        <Route path="history" element={<ClientOrdersPage mode="history" />} />
         <Route path="settings" element={<ClientSettingsPage />} />
       </Route>
 

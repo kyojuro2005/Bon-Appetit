@@ -4,12 +4,14 @@ import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Textarea } from '@/components/ui/Textarea'
 import type { CatalogItem } from '@/data/foodCatalog'
-import { Check, BookOpen, AlertCircle } from 'lucide-react'
+import { uploadMenuImage } from '@/services/api'
+import { Check, BookOpen, AlertCircle, Upload, RotateCcw } from 'lucide-react'
 
 interface CustomizeCatalogItemModalProps {
   isOpen: boolean
   onClose: () => void
   item: CatalogItem | null
+  restaurantId: string
   onConfirm: (customizedData: {
     name: string
     description: string
@@ -24,12 +26,15 @@ export function CustomizeCatalogItemModal({
   isOpen,
   onClose,
   item,
+  restaurantId,
   onConfirm,
 }: CustomizeCatalogItemModalProps) {
   const [name, setName] = useState('')
   const [price, setPrice] = useState('')
   const [category, setCategory] = useState<string>('Plats principaux')
   const [description, setDescription] = useState('')
+  const [imageFile, setImageFile] = useState<File | null>(null)
+  const [imagePreview, setImagePreview] = useState<string | null>(null)
   const [isAvailable, setIsAvailable] = useState(true)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -44,12 +49,31 @@ export function CustomizeCatalogItemModal({
         ? ` Ingrédients : ${item.ingredients.join(', ')}.`
         : ''
       setDescription(`${item.description || ''}${ingredientsText}`.trim())
+      setImageFile(null)
+      setImagePreview(item.imageUrl || null)
       setIsAvailable(true)
       setError(null)
     }
   }, [item])
 
   if (!item) return null
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (file.size > 5 * 1024 * 1024) {
+      setError("L'image ne doit pas dépasser 5 Mo.")
+      return
+    }
+    setImageFile(file)
+    setImagePreview(URL.createObjectURL(file))
+    setError(null)
+  }
+
+  const handleResetImage = () => {
+    setImageFile(null)
+    setImagePreview(item.imageUrl || null)
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -66,12 +90,17 @@ export function CustomizeCatalogItemModal({
     setLoading(true)
     setError(null)
     try {
+      let finalImageUrl: string | null = imagePreview || item.imageUrl || null
+      if (imageFile) {
+        finalImageUrl = await uploadMenuImage(imageFile, restaurantId)
+      }
+
       await onConfirm({
         name: name.trim(),
         description: description.trim(),
         price: numPrice,
         category,
-        image_url: item.imageUrl || null,
+        image_url: finalImageUrl,
         is_available: isAvailable,
       })
       onClose()
@@ -97,26 +126,70 @@ export function CustomizeCatalogItemModal({
           </div>
         )}
 
-        {/* Aperçu du visuel sélectionné */}
-        {item.imageUrl && (
-          <div className="relative h-40 w-full overflow-hidden rounded-xl border border-gray-200 dark:border-[#2C2622]">
-            <img
-              src={item.imageUrl}
-              alt={item.name}
-              className="h-full w-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-            <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-white">
-              <span className="text-xs font-bold drop-shadow-sm flex items-center gap-1.5">
-                <BookOpen className="h-3.5 w-3.5 text-amber-400" />
-                <span>Modèle du catalogue</span>
-              </span>
-              <span className="rounded-full bg-black/50 backdrop-blur-xs px-2.5 py-0.5 text-[10px] font-semibold text-white">
-                {item.category}
-              </span>
+        {/* Aperçu du visuel sélectionné avec possibilité de le modifier */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <label className="block text-xs font-bold text-gray-700 dark:text-gray-300">
+              Photo du plat
+            </label>
+            <div className="flex items-center gap-2">
+              {imageFile && item.imageUrl && (
+                <button
+                  type="button"
+                  onClick={handleResetImage}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-white"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Image par défaut</span>
+                </button>
+              )}
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-[11px] font-bold text-brand-600 hover:bg-brand-50 dark:border-[#2C2622] dark:bg-[#1A1715] dark:text-brand-400 transition-colors">
+                <Upload className="h-3 w-3" />
+                <span>{imagePreview ? "Changer l'image" : 'Importer une image'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+              </label>
             </div>
           </div>
-        )}
+
+          {imagePreview ? (
+            <div className="relative h-40 w-full overflow-hidden rounded-xl border border-gray-200 dark:border-[#2C2622]">
+              <img
+                src={imagePreview}
+                alt={name || item.name}
+                className="h-full w-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+              <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-white">
+                <span className="text-xs font-bold drop-shadow-sm flex items-center gap-1.5">
+                  <BookOpen className="h-3.5 w-3.5 text-amber-400" />
+                  <span>{imageFile ? 'Votre photo personnalisée' : 'Modèle du catalogue'}</span>
+                </span>
+                <span className="rounded-full bg-black/50 backdrop-blur-xs px-2.5 py-0.5 text-[10px] font-semibold text-white">
+                  {category}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <label className="flex h-28 w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-200 bg-gray-50/70 hover:border-brand-400 dark:border-[#2C2622] dark:bg-[#141210] transition-colors">
+              <Upload className="h-5 w-5 text-gray-400 mb-1" />
+              <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">
+                Cliquez pour ajouter une photo du plat
+              </span>
+              <span className="text-[10px] text-gray-400">JPG, PNG ou WebP (max 5 Mo)</span>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </label>
+          )}
+        </div>
 
         {/* Nom du plat (Modifiable librement) */}
         <div>

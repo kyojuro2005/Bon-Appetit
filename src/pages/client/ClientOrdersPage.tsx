@@ -35,7 +35,7 @@ import type { Order, OrderStatus, Restaurant } from '@/types'
 
 const REVIEWED_STORAGE_KEY = 'bon-appetit-reviewed-orders'
 
-export function ClientOrdersPage() {
+export function ClientOrdersPage({ mode = 'orders' }: { mode?: 'orders' | 'history' }) {
   const { slug } = useParams<{ slug: string }>()
   const { t } = useTranslation()
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null)
@@ -195,17 +195,28 @@ export function ClientOrdersPage() {
     )
   }
 
+  const displayedOrders =
+    mode === 'orders'
+      ? orders.filter((o) => o.status !== 'reported')
+      : orders
+
   return (
     <div className="p-4 max-w-lg mx-auto space-y-4 pb-20">
       {/* En-tête */}
       <div className="flex items-center justify-between border-b border-gray-100 dark:border-[#202020] pb-3">
         <div>
           <h1 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
-            <Clock className="h-4 w-4 text-brand-600" />
-            <span>{t.clientOrders.title}</span>
+            {mode === 'orders' ? (
+              <ShoppingBag className="h-4 w-4 text-brand-600" />
+            ) : (
+              <Clock className="h-4 w-4 text-brand-600" />
+            )}
+            <span>{mode === 'orders' ? 'Mes commandes' : 'Historique des paiements'}</span>
           </h1>
           <p className="text-xs text-gray-500">
-            {t.clientOrders.subtitle}
+            {mode === 'orders'
+              ? 'Suivi en direct de vos commandes et préparation en cuisine'
+              : 'Consultez tous vos paiements et commandes passées'}
           </p>
         </div>
 
@@ -220,7 +231,7 @@ export function ClientOrdersPage() {
         )}
       </div>
 
-      {orders.length === 0 ? (
+      {displayedOrders.length === 0 ? (
         <div className="rounded-xl border border-dashed border-gray-200 p-8 text-center dark:border-[#333]">
           <ShoppingBag className="mx-auto h-8 w-8 text-gray-400" />
           <h3 className="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
@@ -241,7 +252,7 @@ export function ClientOrdersPage() {
         </div>
       ) : (
         <div className="space-y-4">
-          {orders.map((order) => {
+          {displayedOrders.map((order) => {
             const { steps, currentLevel } = getTimelineSteps(order.status)
             const isCancelled = order.status === 'reported'
             const isCompleted = order.status === 'served' || order.status === 'validated'

@@ -38,9 +38,9 @@ import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
-import { updateRestaurant, logActivity, uploadRestaurantLogo, renewRestaurantSubscription, signOut } from '@/services/api'
+import { updateRestaurant, logActivity, uploadRestaurantLogo, fetchRestaurantByOwner, signOut } from '@/services/api'
 import { getClientUrl, hashPassword, formatPrice } from '@/lib/utils'
-import { SUBSCRIPTION_PLANS_CONFIG, type SubscriptionPlan, type PaymentMethod } from '@/types'
+import { SUBSCRIPTION_PLANS_CONFIG, type SubscriptionPlan } from '@/types'
 import { PaymentModal } from '@/components/payment/PaymentModal'
 
 type SettingSection =
@@ -413,9 +413,9 @@ export function SettingsPage() {
   }
 
   // ── Renouvellement d'abonnement ──
-  const handleRenewSuccess = async ({ method, reference }: { method: PaymentMethod; reference: string }) => {
+  const handleRenewSuccess = async () => {
     if (!restaurant) return
-    const { data } = await renewRestaurantSubscription(restaurant.id, selectedRenewalPlan, method, reference)
+    const data = await fetchRestaurantByOwner(restaurant.owner_id)
     if (data) {
       setRestaurant(data)
       setIsRenewModalOpen(false)
@@ -1546,6 +1546,11 @@ export function SettingsPage() {
         restaurantName={`Abonnement SaaS ${SUBSCRIPTION_PLANS_CONFIG[selectedRenewalPlan]?.name}`}
         defaultPhone={restaurant?.payment_phone_primary || undefined}
         defaultCustomerName={restaurant?.owner_name || undefined}
+        subscriptionContext={
+          restaurant && selectedRenewalPlan !== 'trial'
+            ? { restaurantId: restaurant.id, plan: selectedRenewalPlan }
+            : undefined
+        }
         onPaymentSuccess={handleRenewSuccess}
       />
     </div>

@@ -126,3 +126,58 @@ export function exportOrdersToCSV(orders: Order[], restaurantName: string = 'res
   document.body.removeChild(link)
   URL.revokeObjectURL(url)
 }
+
+export interface RestaurantPaymentChannels {
+  tmoney: string | null
+  flooz: string | null
+  card: boolean
+}
+
+export function getRestaurantPaymentChannels(
+  restaurant?: {
+    payment_operator_primary?: 'mixx' | 'flooz' | 'card' | null
+    payment_phone_primary?: string | null
+    payment_operator_secondary?: 'mixx' | 'flooz' | 'card' | null
+    payment_phone_secondary?: string | null
+    payment_card_number?: string | null
+  } | null
+): RestaurantPaymentChannels {
+  if (!restaurant) {
+    return { tmoney: null, flooz: null, card: false }
+  }
+
+  let tmoney: string | null = null
+  let flooz: string | null = null
+  let card = Boolean(restaurant.payment_card_number?.trim())
+
+  if (restaurant.payment_operator_primary === 'mixx' && restaurant.payment_phone_primary?.trim()) {
+    tmoney = restaurant.payment_phone_primary.trim()
+  } else if (restaurant.payment_operator_primary === 'flooz' && restaurant.payment_phone_primary?.trim()) {
+    flooz = restaurant.payment_phone_primary.trim()
+  } else if (restaurant.payment_operator_primary === 'card') {
+    card = true
+  }
+
+  if (restaurant.payment_operator_secondary === 'mixx' && restaurant.payment_phone_secondary?.trim()) {
+    tmoney = tmoney || restaurant.payment_phone_secondary.trim()
+  } else if (restaurant.payment_operator_secondary === 'flooz' && restaurant.payment_phone_secondary?.trim()) {
+    flooz = flooz || restaurant.payment_phone_secondary.trim()
+  } else if (restaurant.payment_operator_secondary === 'card') {
+    card = true
+  }
+
+  // Gérer le format multi-numéros ("Mixx: +228... | Flooz: +228...")
+  if (restaurant.payment_phone_secondary?.includes('|') || restaurant.payment_phone_secondary?.includes(':')) {
+    const parts = restaurant.payment_phone_secondary.split('|')
+    for (const part of parts) {
+      const trimmed = part.trim()
+      if (/^mixx\s*:/i.test(trimmed)) {
+        tmoney = tmoney || trimmed.replace(/^mixx\s*:\s*/i, '').trim()
+      } else if (/^flooz\s*:/i.test(trimmed)) {
+        flooz = flooz || trimmed.replace(/^flooz\s*:\s*/i, '').trim()
+      }
+    }
+  }
+
+  return { tmoney, flooz, card }
+}

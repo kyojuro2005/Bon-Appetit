@@ -12,7 +12,6 @@ import {
   Clock,
   Smartphone,
   CreditCard,
-  Banknote,
   Lock,
 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
@@ -21,7 +20,13 @@ import { Textarea } from '@/components/ui/Textarea'
 import { useCartStore } from '@/stores/cartStore'
 import { useTranslation } from '@/i18n/translations'
 import { createOrder, fetchRestaurantBySlug } from '@/services/api'
-import { formatPrice, getClientSessionId, getItemEffectivePrice } from '@/lib/utils'
+import { verifySasPayOrderPayment } from '@/services/saspay'
+import {
+  formatPrice,
+  getClientSessionId,
+  getItemEffectivePrice,
+  getRestaurantPaymentChannels,
+} from '@/lib/utils'
 import { soundNotifier } from '@/lib/audio'
 import { PaymentModal } from '@/components/payment/PaymentModal'
 import { PaymentBadge } from '@/components/orders/PaymentBadge'
@@ -37,6 +42,37 @@ export function ClientCartPage() {
 
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null)
   const [orderMode, setOrderMode] = useState<OrderMode>('on_site')
+
+  // Vérification automatique lors du retour depuis SasPay Checkout (?saspay_order_ref=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const ref = params.get('saspay_order_ref')
+    if (!ref) return
+
+    setLoading(true)
+    verifySasPayOrderPayment({ idempotencyKey: ref })
+      .then((res) => {
+        if (res.status === 'SUCCESS' && res.orderId) {
+          clearCart()
+          soundNotifier.playActionSuccessSound()
+          setOrderSuccess({
+            id: res.orderId,
+            method: 'tmoney',
+            status: 'paid',
+            reference: res.reference || ref,
+          })
+        } else if (res.status === 'FAILED') {
+          setError('Le paiement a échoué ou a été annulé. Aucune commande n’a été validée.')
+        }
+      })
+      .catch(() => {
+        setError('Impossible de confirmer le paiement pour le moment.')
+      })
+      .finally(() => {
+        setLoading(false)
+        window.history.replaceState({}, '', window.location.pathname)
+      })
+  }, [clearCart])
 
   // Moyen de paiement
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash')
@@ -65,17 +101,40 @@ export function ClientCartPage() {
     reference?: string
   } | null>(null)
 
+  const channels = getRestaurantPaymentChannels(restaurant)
+  const hasAnyConfigured = Boolean(channels.tmoney || channels.flooz || channels.card)
+  const allowTmoney = hasAnyConfigured ? Boolean(channels.tmoney) : true
+  const allowFlooz = hasAnyConfigured ? Boolean(channels.flooz) : true
+  const allowCard = hasAnyConfigured ? Boolean(channels.card) : true
+
+  const allowedOnlineMethods: ('tmoney' | 'flooz' | 'card')[] = [
+    ...(allowTmoney ? (['tmoney'] as const) : []),
+    ...(allowFlooz ? (['flooz'] as const) : []),
+    ...(allowCard ? (['card'] as const) : []),
+  ]
+
   useEffect(() => {
     if (slug) {
-      fetchRestaurantBySlug(slug).then(setRestaurant)
+      fetchRestaurantBySlug(slug).then((resto) => {
+        setRestaurant(resto)
+        if (resto) {
+          const ch = getRestaurantPaymentChannels(resto)
+          const firstOnline: PaymentMethod = ch.tmoney ? 'tmoney' : ch.flooz ? 'flooz' : ch.card ? 'card' : 'tmoney'
+          if (orderMode === 'upcoming') {
+            setPaymentMethod(firstOnline)
+          }
+        }
+      })
     }
   }, [slug])
 
-  // Si on passe en mode "Précommande", le paiement en ligne immédiat est privilégié
+  // Si on passe en mode "Sur place" => espèces automatique, si "Précommande" => paiement en ligne obligatoire
   const handleSelectOrderMode = (mode: OrderMode) => {
     setOrderMode(mode)
-    if (mode === 'upcoming' && paymentMethod === 'cash') {
-      setPaymentMethod('tmoney')
+    if (mode === 'on_site') {
+      setPaymentMethod('cash')
+    } else if (mode === 'upcoming' && paymentMethod === 'cash') {
+      setPaymentMethod(allowedOnlineMethods[0] || 'tmoney')
     }
   }
 
@@ -95,7 +154,16 @@ export function ClientCartPage() {
       return new Date(now.getTime() + 60 * 60 * 1000)
     }
     if (customArrivalTime) {
-      return new Date(customArrivalTime)
+      if (/^\d{2}:\d{2}$/.test(customArrivalTime.trim())) {
+        const [hours, minutes] = customArrivalTime.trim().split(':').map(Number)
+        const target = new Date(now)
+        target.setHours(hours, minutes, 0, 0)
+        return target
+      }
+      const parsed = new Date(customArrivalTime)
+      if (!isNaN(parsed.getTime())) {
+        return parsed
+      }
     }
     return new Date(now.getTime() + 30 * 60 * 1000)
   }
@@ -141,8 +209,8 @@ export function ClientCartPage() {
       const customerLabel =
         orderMode === 'on_site'
           ? onSiteCustomerName.trim()
-            ? `${onSiteCustomerName.trim()} (Table ${tableNumber})`
-            : `Table ${tableNumber}`
+            ? `${onSiteCustomerName.trim()} (Sur place - Table ${tableNumber})`
+            : `Sur place - Table ${tableNumber}`
           : `${upcomingCustomerName.trim()} (${upcomingPhone.trim()})`
 
       const { data: newOrder, error: orderError } = await createOrder({
@@ -185,11 +253,11 @@ export function ClientCartPage() {
     e.preventDefault()
     if (!validateForm()) return
 
-    if (paymentMethod === 'cash') {
-      // Paiement au serveur à table
+    if (orderMode === 'on_site') {
+      // Sur place : envoi direct en cuisine (règlement en espèces sur place)
       await submitOrderInternal('cash', 'pending')
     } else {
-      // Paiement immédiat in-app (T-Money, Flooz ou Carte)
+      // Précommande : paiement en ligne SasPay obligatoire avant création de la commande
       setPaymentModalOpen(true)
     }
   }
@@ -486,48 +554,30 @@ export function ClientCartPage() {
           </div>
         )}
 
-        {/* SECTION MOYEN DE PAIEMENT */}
+        {/* SECTION MOYEN DE PAIEMENT (UNIQUEMENT POUR PRÉCOMMANDE) */}
+        {orderMode === 'upcoming' && (
         <div className="space-y-2">
           <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-gray-300">
             Moyen de paiement souhaité *
           </label>
 
-          {orderMode === 'upcoming' && (
-            <div className="rounded-lg bg-brand-50/80 border border-brand-200/80 p-2.5 text-[11px] text-brand-900 dark:bg-brand-950/20 dark:border-brand-900/40 dark:text-brand-300 flex items-start gap-2">
-              <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5 text-brand-600" />
-              <span>
-                Pour garantir la réservation et la cuisson de vos plats avant votre arrivée, le paiement immédiat en ligne (T-Money, Flooz ou Carte) est requis.
-              </span>
-            </div>
-          )}
+          <div className="rounded-lg bg-brand-50/80 border border-brand-200/80 p-2.5 text-[11px] text-brand-900 dark:bg-brand-950/20 dark:border-brand-900/40 dark:text-brand-300 flex items-start gap-2">
+            <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5 text-brand-600" />
+            <span>
+              Pour garantir la réservation et la cuisson de vos plats avant votre arrivée, le paiement immédiat en ligne (Mixx by Yas, Flooz ou Carte) est requis.
+            </span>
+          </div>
 
           <div className="grid grid-cols-2 gap-2">
-            {/* Option Espèces / À table (uniquement si sur place) */}
-            {orderMode === 'on_site' && (
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('cash')}
-                className={`p-3 rounded-xl border flex flex-col items-start gap-1 text-left transition-all ${
-                  paymentMethod === 'cash'
-                    ? 'border-brand-600 bg-brand-50/70 text-brand-900 ring-1 ring-brand-600 dark:bg-brand-950/30 dark:text-brand-300'
-                    : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-[#262626] dark:bg-[#141414] dark:text-gray-300'
-                }`}
-              >
-                <div className="flex items-center justify-between w-full">
-                  <Banknote className="h-4 w-4 text-emerald-600" />
-                  <span className="text-[10px] font-bold text-gray-400">À table</span>
-                </div>
-                <span className="text-xs font-bold">Espèces au serveur</span>
-                <span className="text-[10px] text-gray-400">Régler après le repas</span>
-              </button>
-            )}
-
-            {/* Option T-Money */}
+            {/* Option T-Money / Mixx by Yas */}
             <button
               type="button"
-              onClick={() => setPaymentMethod('tmoney')}
+              disabled={!allowTmoney}
+              onClick={() => allowTmoney && setPaymentMethod('tmoney')}
               className={`p-3 rounded-xl border flex flex-col items-start gap-1 text-left transition-all ${
-                paymentMethod === 'tmoney'
+                !allowTmoney
+                  ? 'border-gray-200 bg-gray-100 text-gray-400 opacity-50 grayscale cursor-not-allowed dark:border-[#222] dark:bg-[#1a1a1a]'
+                  : paymentMethod === 'tmoney'
                   ? 'border-brand-600 bg-brand-50/70 text-brand-900 ring-1 ring-brand-600 dark:bg-brand-950/30 dark:text-brand-300'
                   : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-[#262626] dark:bg-[#141414] dark:text-gray-300'
               }`}
@@ -536,16 +586,21 @@ export function ClientCartPage() {
                 <Smartphone className="h-4 w-4 text-amber-500" />
                 <span className="text-[10px] font-bold text-amber-600 bg-amber-50 px-1 rounded dark:bg-amber-950/50">Togocom</span>
               </div>
-              <span className="text-xs font-bold">T-Money</span>
-              <span className="text-[10px] text-gray-400">Paiement mobile direct</span>
+              <span className="text-xs font-bold">Mixx by Yas</span>
+              <span className="text-[10px] text-gray-400">
+                {allowTmoney ? 'Paiement mobile direct' : 'Non activé par le restaurant'}
+              </span>
             </button>
 
             {/* Option Moov Flooz */}
             <button
               type="button"
-              onClick={() => setPaymentMethod('flooz')}
+              disabled={!allowFlooz}
+              onClick={() => allowFlooz && setPaymentMethod('flooz')}
               className={`p-3 rounded-xl border flex flex-col items-start gap-1 text-left transition-all ${
-                paymentMethod === 'flooz'
+                !allowFlooz
+                  ? 'border-gray-200 bg-gray-100 text-gray-400 opacity-50 grayscale cursor-not-allowed dark:border-[#222] dark:bg-[#1a1a1a]'
+                  : paymentMethod === 'flooz'
                   ? 'border-emerald-600 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-600 dark:bg-emerald-950/30 dark:text-emerald-300'
                   : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-[#262626] dark:bg-[#141414] dark:text-gray-300'
               }`}
@@ -555,15 +610,20 @@ export function ClientCartPage() {
                 <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1 rounded dark:bg-emerald-950/50">Moov</span>
               </div>
               <span className="text-xs font-bold">Moov Flooz</span>
-              <span className="text-[10px] text-gray-400">Paiement mobile direct</span>
+              <span className="text-[10px] text-gray-400">
+                {allowFlooz ? 'Paiement mobile direct' : 'Non activé par le restaurant'}
+              </span>
             </button>
 
             {/* Option Carte Bancaire */}
             <button
               type="button"
-              onClick={() => setPaymentMethod('card')}
+              disabled={!allowCard}
+              onClick={() => allowCard && setPaymentMethod('card')}
               className={`p-3 rounded-xl border flex flex-col items-start gap-1 text-left transition-all ${
-                paymentMethod === 'card'
+                !allowCard
+                  ? 'border-gray-200 bg-gray-100 text-gray-400 opacity-50 grayscale cursor-not-allowed dark:border-[#222] dark:bg-[#1a1a1a]'
+                  : paymentMethod === 'card'
                   ? 'border-blue-600 bg-blue-50 text-blue-900 ring-1 ring-blue-600 dark:bg-blue-950/30 dark:text-blue-300'
                   : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-[#262626] dark:bg-[#141414] dark:text-gray-300'
               }`}
@@ -573,10 +633,13 @@ export function ClientCartPage() {
                 <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-1 rounded dark:bg-blue-950/50">CB / Visa</span>
               </div>
               <span className="text-xs font-bold">Carte Bancaire</span>
-              <span className="text-[10px] text-gray-400">Visa / Mastercard</span>
+              <span className="text-[10px] text-gray-400">
+                {allowCard ? 'Visa / Mastercard' : 'Non activé par le restaurant'}
+              </span>
             </button>
           </div>
         </div>
+        )}
 
         {/* Note spéciale */}
         <Textarea
@@ -611,14 +674,14 @@ export function ClientCartPage() {
             loading={loading}
             className="flex-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold py-2.5 shadow-sm"
           >
-            {paymentMethod === 'cash'
-              ? 'Confirmer (Règlement à table)'
+            {orderMode === 'on_site'
+              ? 'Envoyer ma commande (Sur place)'
               : `Payer maintenant (${formatPrice(total())})`}
           </Button>
         </div>
       </form>
 
-      {/* MODALE DE PAIEMENT IN-APP IMMÉDIAT */}
+      {/* MODALE DE PAIEMENT SASPAY (ENCAISSEMENT + DÉCAISSEMENT AUTO) */}
       <PaymentModal
         open={paymentModalOpen}
         onClose={() => setPaymentModalOpen(false)}
@@ -626,9 +689,37 @@ export function ClientCartPage() {
         restaurantName={restaurant?.name || 'Restaurant'}
         defaultPhone={upcomingPhone}
         defaultCustomerName={onSiteCustomerName || upcomingCustomerName}
-        onPaymentSuccess={({ method, reference, status }) => {
+        allowedMethods={allowedOnlineMethods}
+        orderContext={
+          restaurant
+            ? {
+                restaurantId: restaurant.id,
+                slug,
+                clientSessionId: getClientSessionId(),
+                customerName:
+                  orderMode === 'on_site'
+                    ? onSiteCustomerName.trim()
+                      ? `${onSiteCustomerName.trim()} (Table ${tableNumber})`
+                      : `Table ${tableNumber}`
+                    : `${upcomingCustomerName.trim()} (${upcomingPhone.trim()})`,
+                arrivalTime: computeArrivalTime().toISOString(),
+                notes: notes.trim() || undefined,
+                items: items.map((i) => ({
+                  menuItemId: i.menuItem.id,
+                  quantity: i.quantity,
+                })),
+              }
+            : undefined
+        }
+        onPaymentSuccess={({ method, reference, status, orderId }) => {
           setPaymentModalOpen(false)
-          submitOrderInternal(method, status, reference)
+          if (!orderId) {
+            setError("Paiement non confirmé par le serveur. Aucune commande n'a été enregistrée.")
+            return
+          }
+          clearCart()
+          soundNotifier.playActionSuccessSound()
+          setOrderSuccess({ id: orderId, method, status, reference })
         }}
       />
     </div>

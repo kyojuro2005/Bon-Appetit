@@ -12,8 +12,17 @@ import {
   Lock,
   ArrowRight,
   Loader2,
-  KeyRound,
+  ExternalLink,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react'
+import {
+  createSasPaySubscriptionPayment,
+  verifySasPaySubscriptionPayment,
+  createSasPayOrderPayment,
+  verifySasPayOrderPayment,
+  type PaidPlan,
+} from '@/services/saspay'
 import type { PaymentMethod } from '@/types'
 
 interface PaymentModalProps {
@@ -23,10 +32,25 @@ interface PaymentModalProps {
   restaurantName: string
   defaultPhone?: string
   defaultCustomerName?: string
+  subscriptionContext?: {
+    restaurantId: string
+    plan: PaidPlan
+  }
+  orderContext?: {
+    restaurantId: string
+    slug?: string
+    clientSessionId: string
+    customerName?: string
+    arrivalTime: string
+    notes?: string
+    items: { menuItemId: string; quantity: number }[]
+  }
+  allowedMethods?: ('tmoney' | 'flooz' | 'card')[]
   onPaymentSuccess: (result: {
     method: PaymentMethod
     reference: string
     status: 'paid'
+    orderId?: string
   }) => void
 }
 
@@ -39,9 +63,17 @@ export function PaymentModal({
   restaurantName,
   defaultPhone = '',
   defaultCustomerName = '',
+  subscriptionContext,
+  orderContext,
+  allowedMethods,
   onPaymentSuccess,
 }: PaymentModalProps) {
-  const [selectedMethod, setSelectedMethod] = useState<'tmoney' | 'flooz' | 'card'>('tmoney')
+  const isMethodAllowed = (m: 'tmoney' | 'flooz' | 'card') =>
+    !allowedMethods || allowedMethods.length === 0 || allowedMethods.includes(m)
+
+  const [selectedMethod, setSelectedMethod] = useState<'tmoney' | 'flooz' | 'card'>(
+    allowedMethods && allowedMethods.length > 0 ? allowedMethods[0] : 'tmoney'
+  )
   const [step, setStep] = useState<Step>('select')
   const [phone, setPhone] = useState(defaultPhone || '')
   const [customerName, setCustomerName] = useState(defaultCustomerName || '')
@@ -51,49 +83,120 @@ export function PaymentModal({
   const [cardExpiry, setCardExpiry] = useState('12/28')
   const [cardCvv, setCardCvv] = useState('888')
 
-  // Code OTP
-  const [otpCode, setOtpCode] = useState('1234')
+  // SasPay state
   const [generatedRef, setGeneratedRef] = useState('')
+  const [saspayError, setSaspayError] = useState<string | null>(null)
+  const [saspayCheckoutUrl, setSaspayCheckoutUrl] = useState<string | null>(null)
+  const [saspayTxIds, setSaspayTxIds] = useState<{
+    idempotencyKey?: string
+    paymentId?: string | null
+    sessionId?: string | null
+  }>({})
+  const [verifyingSasPay, setVerifyingSasPay] = useState(false)
 
-  const handleStartPayment = () => {
-    setStep('processing')
-    setTimeout(() => {
-      setStep('prompt')
-    }, 1200)
+  const handleStartPayment = async () => {
+    setSaspayError(null)
+
+    // Flux réel SasPay (Abonnement SaaS ou Commande Client)
+    if (subscriptionContext || orderContext) {
+      setStep('processing')
+      try {
+        const res = subscriptionContext
+          ? await createSasPaySubscriptionPayment({
+              restaurantId: subscriptionContext.restaurantId,
+              plan: subscriptionContext.plan,
+              flow: 'checkout',
+              phone: phone.trim() || undefined,
+              network:
+                selectedMethod === 'tmoney'
+                  ? 'tmoney_tg'
+                  : selectedMethod === 'flooz'
+                  ? 'flooz_tg'
+                  : undefined,
+            })
+          : await createSasPayOrderPayment({
+              restaurantId: orderContext!.restaurantId,
+              slug: orderContext!.slug,
+              clientSessionId: orderContext!.clientSessionId,
+              customerName: customerName.trim() || orderContext!.customerName,
+              customerPhone: phone.trim() || undefined,
+              arrivalTime: orderContext!.arrivalTime,
+              notes: orderContext!.notes,
+              paymentMethod: selectedMethod,
+              items: orderContext!.items,
+            })
+
+        setSaspayTxIds({
+          idempotencyKey: res.idempotencyKey,
+          paymentId: res.paymentId,
+          sessionId: res.sessionId,
+        })
+        setSaspayCheckoutUrl(res.checkoutUrl)
+        setGeneratedRef(res.paymentId || res.sessionId || res.idempotencyKey)
+        setStep('prompt')
+
+        if (res.checkoutUrl) {
+          window.open(res.checkoutUrl, '_blank', 'noopener,noreferrer')
+        }
+      } catch (err: any) {
+        setSaspayError(err?.message || "Erreur lors de l'initialisation du paiement SasPay.")
+        setStep('select')
+      }
+      return
+    }
   }
 
-  const handleConfirmPrompt = () => {
-    setStep('processing')
-    const ref =
-      selectedMethod === 'tmoney'
-        ? `TMG-${Math.floor(100000 + Math.random() * 900000)}`
-        : selectedMethod === 'flooz'
-        ? `FLZ-${Math.floor(100000 + Math.random() * 900000)}`
-        : `CB-${Math.floor(100000 + Math.random() * 900000)}`
+  const handleConfirmPrompt = async () => {
+    if (subscriptionContext || orderContext) {
+      setVerifyingSasPay(true)
+      setSaspayError(null)
+      try {
+        const verifyRes = subscriptionContext
+          ? await verifySasPaySubscriptionPayment(saspayTxIds)
+          : await verifySasPayOrderPayment(saspayTxIds)
 
-    setGeneratedRef(ref)
-
-    setTimeout(() => {
-      soundNotifier.playActionSuccessSound()
-      setStep('success')
-      setTimeout(() => {
-        onPaymentSuccess({
-          method: selectedMethod,
-          reference: ref,
-          status: 'paid',
-        })
-        handleReset()
-      }, 1500)
-    }, 1200)
+        if (verifyRes.status === 'SUCCESS') {
+          soundNotifier.playActionSuccessSound()
+          setStep('success')
+          setTimeout(() => {
+            onPaymentSuccess({
+              method: selectedMethod,
+              reference:
+                ('reference' in verifyRes && verifyRes.reference) ||
+                generatedRef ||
+                saspayTxIds.idempotencyKey ||
+                'SASPAY',
+              status: 'paid',
+              orderId: 'orderId' in verifyRes ? verifyRes.orderId : undefined,
+            })
+            handleReset()
+          }, 1500)
+        } else if (verifyRes.status === 'FAILED') {
+          setSaspayError('Le paiement a échoué ou a été refusé. Veuillez réessayer.')
+        } else {
+          setSaspayError(
+            'Paiement toujours en attente de confirmation. Validez sur la page SasPay puis cliquez sur Vérifier.'
+          )
+        }
+      } catch (err: any) {
+        setSaspayError(err?.message || 'Impossible de vérifier le statut du paiement.')
+      } finally {
+        setVerifyingSasPay(false)
+      }
+      return
+    }
   }
 
   const handleReset = () => {
     setStep('select')
     setGeneratedRef('')
+    setSaspayError(null)
+    setSaspayCheckoutUrl(null)
+    setSaspayTxIds({})
   }
 
   const handleModalClose = () => {
-    if (step === 'processing') return
+    if (step === 'processing' || verifyingSasPay) return
     handleReset()
     onClose()
   }
@@ -122,32 +225,44 @@ export function PaymentModal({
       {/* ÉTAPE 1 : CHOIX DU CANAL & SAISIE */}
       {step === 'select' && (
         <div className="space-y-4">
+          {saspayError && (
+            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{saspayError}</span>
+            </div>
+          )}
           <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
             Choisissez votre mode de règlement :
           </label>
 
           <div className="grid grid-cols-3 gap-2">
-            {/* T-Money */}
+            {/* Mixx by Yas / T-Money */}
             <button
               type="button"
-              onClick={() => setSelectedMethod('tmoney')}
+              disabled={!isMethodAllowed('tmoney')}
+              onClick={() => isMethodAllowed('tmoney') && setSelectedMethod('tmoney')}
               className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 transition-all ${
-                selectedMethod === 'tmoney'
+                !isMethodAllowed('tmoney')
+                  ? 'border-gray-200 bg-gray-100 text-gray-400 opacity-50 grayscale cursor-not-allowed dark:border-[#222] dark:bg-[#1a1a1a]'
+                  : selectedMethod === 'tmoney'
                   ? 'border-brand-600 bg-brand-50/70 text-brand-700 dark:bg-brand-950/40 dark:text-brand-300 ring-2 ring-brand-600/30 font-bold'
                   : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-[#262626] dark:bg-[#181818] dark:text-gray-300'
               }`}
             >
               <Smartphone className="h-5 w-5 text-amber-500" />
-              <span className="text-xs">T-Money</span>
+              <span className="text-xs">Mixx by Yas</span>
               <span className="text-[9px] text-gray-400">Togocom</span>
             </button>
 
             {/* Moov Flooz */}
             <button
               type="button"
-              onClick={() => setSelectedMethod('flooz')}
+              disabled={!isMethodAllowed('flooz')}
+              onClick={() => isMethodAllowed('flooz') && setSelectedMethod('flooz')}
               className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 transition-all ${
-                selectedMethod === 'flooz'
+                !isMethodAllowed('flooz')
+                  ? 'border-gray-200 bg-gray-100 text-gray-400 opacity-50 grayscale cursor-not-allowed dark:border-[#222] dark:bg-[#1a1a1a]'
+                  : selectedMethod === 'flooz'
                   ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 ring-2 ring-emerald-600/30 font-bold'
                   : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-[#262626] dark:bg-[#181818] dark:text-gray-300'
               }`}
@@ -160,9 +275,12 @@ export function PaymentModal({
             {/* Carte Bancaire */}
             <button
               type="button"
-              onClick={() => setSelectedMethod('card')}
+              disabled={!isMethodAllowed('card')}
+              onClick={() => isMethodAllowed('card') && setSelectedMethod('card')}
               className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 transition-all ${
-                selectedMethod === 'card'
+                !isMethodAllowed('card')
+                  ? 'border-gray-200 bg-gray-100 text-gray-400 opacity-50 grayscale cursor-not-allowed dark:border-[#222] dark:bg-[#1a1a1a]'
+                  : selectedMethod === 'card'
                   ? 'border-blue-600 bg-blue-50 text-blue-800 dark:bg-blue-950/40 dark:text-blue-300 ring-2 ring-blue-600/30 font-bold'
                   : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-[#262626] dark:bg-[#181818] dark:text-gray-300'
               }`}
@@ -273,61 +391,51 @@ export function PaymentModal({
         </div>
       )}
 
-      {/* ÉTAPE 3 : PROMPT USSD / VALIDATION CLIENT */}
+      {/* ÉTAPE 3 : PROMPT USSD / VALIDATION CLIENT / SASPAY */}
       {step === 'prompt' && (
         <div className="space-y-4 py-2">
-          {selectedMethod === 'card' ? (
-            <div className="space-y-3">
-              <div className="rounded-xl border border-blue-200 bg-blue-50/70 dark:bg-blue-950/40 p-4 text-center space-y-2">
-                <CreditCard className="h-8 w-8 text-blue-600 mx-auto" />
-                <h4 className="text-sm font-bold text-blue-900 dark:text-blue-100">
-                  Validation 3D Secure OTP
-                </h4>
-                <p className="text-xs text-blue-800 dark:text-blue-300">
-                  Un code SMS a été envoyé pour sécuriser le paiement de{' '}
-                  <strong>{formatPrice(totalAmount)}</strong>.
-                </p>
-                <div className="max-w-xs mx-auto pt-2">
-                  <Input
-                    label="Code de confirmation SMS"
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value)}
-                    placeholder="1234"
-                    className="text-center text-lg font-mono tracking-widest"
-                  />
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-xl border border-brand-200 bg-brand-50/70 dark:bg-brand-950/40 p-4 text-center space-y-2.5">
-              <Smartphone className="h-8 w-8 text-brand-600 mx-auto animate-bounce" />
-              <h4 className="text-sm font-bold text-brand-900 dark:text-brand-100">
-                Demande de paiement envoyée sur votre téléphone !
-              </h4>
-              <p className="text-xs text-stone-700 dark:text-stone-300">
-                Un message push a été transmis à votre mobile ({phone || '+228 ...'}).
-              </p>
-              <div className="rounded-lg bg-white dark:bg-[#1a1715] p-3 text-xs font-mono text-gray-800 dark:text-gray-200 border border-brand-200 flex items-center justify-center gap-1.5">
-                <KeyRound className="h-4 w-4 text-brand-600 shrink-0" />
-                <span>
-                  Veuillez composer votre code secret{' '}
-                  <strong>{selectedMethod === 'tmoney' ? 'T-Money' : 'Flooz'}</strong> sur votre téléphone pour
-                  valider le débit de <strong>{formatPrice(totalAmount)}</strong>.
-                </span>
-              </div>
+          {saspayError && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{saspayError}</span>
             </div>
           )}
 
+          {subscriptionContext || orderContext ? (
+            <div className="rounded-xl border border-brand-200 bg-brand-50/60 dark:bg-brand-950/30 p-5 text-center space-y-3">
+              <ShieldCheck className="h-9 w-9 text-brand-600 mx-auto" />
+              <h4 className="text-sm font-bold text-gray-900 dark:text-white">
+                Finalisez votre paiement sécurisé sur SasPay
+              </h4>
+              <p className="text-xs text-gray-600 dark:text-gray-300 max-w-sm mx-auto">
+                Montant à régler : <strong>{formatPrice(totalAmount)}</strong>. Une fois le paiement confirmé, cliquez sur le bouton ci-dessous.
+              </p>
+
+              {saspayCheckoutUrl && (
+                <a
+                  href={saspayCheckoutUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-brand-700 transition-colors"
+                >
+                  <span>Ouvrir la page de paiement SasPay</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </div>
+          ) : null}
+
           <div className="flex gap-2 pt-2 border-t border-gray-100 dark:border-[#222]">
-            <Button variant="ghost" onClick={handleReset} className="flex-1">
+            <Button variant="ghost" onClick={handleReset} className="flex-1" disabled={verifyingSasPay}>
               Changer de mode
             </Button>
             <Button
               onClick={handleConfirmPrompt}
+              loading={verifyingSasPay}
               className="flex-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
             >
-              <CheckCircle2 className="h-4 w-4 mr-1.5" />
-              <span>J'ai validé mon code secret</span>
+              <RefreshCw className="h-4 w-4 mr-1.5" />
+              <span>Vérifier mon paiement</span>
             </Button>
           </div>
         </div>

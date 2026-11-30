@@ -61,7 +61,7 @@ export async function signUp(
 
   const now = new Date()
   const endsAt = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000)
-  const graceEndsAt = new Date(endsAt.getTime() + 3 * 24 * 60 * 60 * 1000)
+  const graceEndsAt = new Date(endsAt.getTime() + 2 * 24 * 60 * 60 * 1000)
 
   const slug = `${generateSlug(restaurantName)}-${data.user.id.slice(0, 8)}`
   const { data: restaurant, error: restError } = await supabase
@@ -132,7 +132,7 @@ export async function signUpWithOnboarding(payload: RestaurantOnboardingPayload)
   const plan = payload.subscriptionPlan || 'trial'
   const durationDays = SUBSCRIPTION_PLANS_CONFIG[plan]?.durationDays || 14
   const endsAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000)
-  const graceEndsAt = new Date(endsAt.getTime() + 3 * 24 * 60 * 60 * 1000)
+  const graceEndsAt = new Date(endsAt.getTime() + 2 * 24 * 60 * 60 * 1000)
 
   const slug = `${generateSlug(payload.restaurantName)}-${data.user.id.slice(0, 8)}`
   const { data: restaurant, error: restError } = await supabase
@@ -195,7 +195,7 @@ export async function renewRestaurantSubscription(
   const now = new Date()
   const durationDays = SUBSCRIPTION_PLANS_CONFIG[plan]?.durationDays || 30
   const endsAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000)
-  const graceEndsAt = new Date(endsAt.getTime() + 3 * 24 * 60 * 60 * 1000)
+  const graceEndsAt = new Date(endsAt.getTime() + 2 * 24 * 60 * 60 * 1000)
 
   const { data, error } = await supabase
     .from('restaurants')
@@ -229,7 +229,7 @@ export async function extendRestaurantSubscriptionByMaster(
   const currentEnd = current?.subscription_ends_at ? new Date(current.subscription_ends_at) : new Date()
   const baseDate = currentEnd > new Date() ? currentEnd : new Date()
   const newEndsAt = new Date(baseDate.getTime() + additionalDays * 24 * 60 * 60 * 1000)
-  const graceEndsAt = new Date(newEndsAt.getTime() + 3 * 24 * 60 * 60 * 1000)
+  const graceEndsAt = new Date(newEndsAt.getTime() + 2 * 24 * 60 * 60 * 1000)
 
   return supabase
     .from('restaurants')

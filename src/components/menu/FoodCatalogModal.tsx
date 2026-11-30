@@ -269,7 +269,7 @@ export function FoodCatalogModal({
           </div>
 
           {/* Grille des plats du catalogue */}
-          <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
+          <div className="space-y-3">
             {allDisplayItems.map((item) => {
               const alreadyInMenu = isAlreadyInMenu(item.name) || addedIds.has(item.id)
               const isFromOnline = item.id.startsWith('mealdb-') || item.id.startsWith('cocktaildb-')
@@ -420,11 +420,12 @@ export function FoodCatalogModal({
         </div>
       </Modal>
 
-      {/* Modale de Personnalisation d'un plat du catalogue (Nom, Ingrédients, Prix en FCFA) */}
+      {/* Modale de Personnalisation d'un plat du catalogue (Photo, Nom, Ingrédients, Prix en FCFA) */}
       <CustomizeCatalogItemModal
         isOpen={Boolean(customizingItem)}
         onClose={() => setCustomizingItem(null)}
         item={customizingItem}
+        restaurantId={restaurantId}
         onConfirm={handleConfirmCustomization}
       />
 

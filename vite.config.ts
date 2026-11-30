@@ -18,9 +18,9 @@ export default defineConfig({
         short_name: 'Bon Appétit',
         description: 'Plateforme de gestion et commande pour restaurants',
         theme_color: '#F26A1B',
-        background_color: '#FAF6F1',
+        background_color: '#FFFFFF',
         display: 'standalone',
-        orientation: 'portrait',
+        orientation: 'any',
         start_url: '/',
         icons: [
           {

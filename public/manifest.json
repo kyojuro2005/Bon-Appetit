@@ -1,0 +1,26 @@
+{
+  "name": "Bon Appétit - Gestion Restaurant",
+  "short_name": "Bon Appétit",
+  "description": "Plateforme de gestion et commande pour restaurants au Togo",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#F26A1B",
+  "background_color": "#FFFFFF",
+  "lang": "fr",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

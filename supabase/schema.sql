@@ -64,7 +64,7 @@ ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS payment_card_holder TEXT;
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_plan TEXT DEFAULT 'trial';
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_started_at TIMESTAMPTZ DEFAULT NOW();
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_ends_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '14 days');
-ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS grace_period_ends_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '17 days');
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS grace_period_ends_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '16 days');
 
 -- Promotions sur les plats
 ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS promo_price NUMERIC(10, 2);
@@ -356,3 +356,80 @@ CREATE POLICY "Owners manage restaurant reviews"
   ON restaurant_reviews FOR ALL
   USING (restaurant_id IN (SELECT id FROM restaurants WHERE owner_id = auth.uid()))
   WITH CHECK (restaurant_id IN (SELECT id FROM restaurants WHERE owner_id = auth.uid()));
+
+-- ============================================================================
+-- 4. TABLE : SUBSCRIPTION_PAYMENTS (Transactions SasPay pour abonnements SaaS)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS subscription_payments (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  plan TEXT NOT NULL CHECK (plan IN ('monthly', 'quarterly', 'yearly')),
+  saspay_payment_id TEXT UNIQUE,
+  saspay_session_id TEXT UNIQUE,
+  idempotency_key TEXT UNIQUE NOT NULL,
+  flow TEXT NOT NULL DEFAULT 'checkout' CHECK (flow IN ('checkout', 'softpay')),
+  amount TEXT NOT NULL,
+  charged TEXT,
+  net_amount TEXT,
+  currency TEXT NOT NULL DEFAULT 'XOF',
+  network TEXT,
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUCCESS', 'FAILED', 'CANCELLED')),
+  checkout_url TEXT,
+  fulfilled_at TIMESTAMPTZ,
+  metadata JSONB DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE subscription_payments ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Owners read own subscription payments" ON subscription_payments;
+CREATE POLICY "Owners read own subscription payments"
+  ON subscription_payments FOR SELECT
+  USING (restaurant_id IN (SELECT id FROM restaurants WHERE owner_id = auth.uid()));
+
+DROP POLICY IF EXISTS "Master read all subscription payments" ON subscription_payments;
+CREATE POLICY "Master read all subscription payments"
+  ON subscription_payments FOR SELECT
+  USING (is_master());
+
+-- ============================================================================
+-- 5. TABLE : ORDER_PAYMENTS (Encaissement Client + Décaissement Auto SasPay)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS order_payments (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  slug TEXT,
+  order_id UUID REFERENCES orders(id) ON DELETE SET NULL,
+  saspay_payment_id TEXT UNIQUE,
+  saspay_session_id TEXT UNIQUE,
+  idempotency_key TEXT UNIQUE NOT NULL,
+  payout_id TEXT,
+  payout_idempotency_key TEXT UNIQUE NOT NULL,
+  payout_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (payout_status IN ('PENDING', 'SUCCESS', 'FAILED', 'SKIPPED')),
+  payout_error TEXT,
+  recipient_phone TEXT,
+  recipient_method TEXT,
+  amount TEXT NOT NULL,
+  charged TEXT,
+  net_amount TEXT,
+  currency TEXT NOT NULL DEFAULT 'XOF',
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUCCESS', 'FAILED', 'CANCELLED')),
+  checkout_url TEXT,
+  order_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  fulfilled_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE order_payments ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Owners read own order payments" ON order_payments;
+CREATE POLICY "Owners read own order payments"
+  ON order_payments FOR SELECT
+  USING (restaurant_id IN (SELECT id FROM restaurants WHERE owner_id = auth.uid()));
+
+DROP POLICY IF EXISTS "Master read all order payments" ON order_payments;
+CREATE POLICY "Master read all order payments"
+  ON order_payments FOR SELECT
+  USING (is_master());
