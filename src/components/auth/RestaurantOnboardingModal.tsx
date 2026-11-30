@@ -13,6 +13,7 @@ import {
   Layers,
   Building2,
   Check,
+  Mail,
 } from 'lucide-react'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
@@ -23,6 +24,7 @@ import { formatPrice } from '@/lib/utils'
 import { soundNotifier } from '@/lib/audio'
 import {
   signUpWithOnboarding,
+  resendConfirmationEmail,
   type RestaurantOnboardingPayload,
 } from '@/services/api'
 import {
@@ -45,6 +47,9 @@ export function RestaurantOnboardingModal({
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [awaitingEmailConfirm, setAwaitingEmailConfirm] = useState(false)
+  const [resendingEmail, setResendingEmail] = useState(false)
+  const [resendSuccess, setResendSuccess] = useState(false)
 
   // ÉTAPE 1 : Responsable
   const [ownerName, setOwnerName] = useState('')
@@ -248,7 +253,11 @@ export function RestaurantOnboardingModal({
       if (err) throw err
       if (data?.user && data?.restaurant) {
         soundNotifier.playActionSuccessSound()
-        onSuccess(data.user, data.restaurant)
+        if (data.needsEmailConfirmation) {
+          setAwaitingEmailConfirm(true)
+        } else {
+          onSuccess(data.user, data.restaurant)
+        }
       }
     } catch (err: any) {
       setError(err.message || "Erreur lors de la création de l'établissement.")
@@ -268,10 +277,69 @@ export function RestaurantOnboardingModal({
   return (
     <Modal
       open={open}
-      onClose={onClose}
-      title="Créer mon Restaurant"
-      maxWidth={currentStep === 4 ? 'max-w-6xl' : 'max-w-xl'}
+      onClose={() => {
+        setAwaitingEmailConfirm(false)
+        setResendSuccess(false)
+        onClose()
+      }}
+      title={awaitingEmailConfirm ? 'Confirmez votre adresse email' : 'Créer mon Restaurant'}
+      maxWidth={awaitingEmailConfirm ? 'max-w-md' : currentStep === 4 ? 'max-w-6xl' : 'max-w-xl'}
     >
+      {awaitingEmailConfirm ? (
+        <div className="py-4 text-center space-y-4">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand-600 dark:bg-brand-950/40 dark:text-brand-400">
+            <Mail className="h-6 w-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-base font-bold text-gray-900 dark:text-white">
+              Vérifiez votre boîte mail
+            </h3>
+            <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
+              Votre restaurant <strong>{restaurantName}</strong> a bien été créé. Un lien de confirmation a été envoyé à{' '}
+              <strong className="text-brand-600 dark:text-brand-400">{email.trim().toLowerCase()}</strong>.
+            </p>
+            <p className="text-[11px] text-gray-500">
+              Cliquez sur le lien reçu par email pour valider votre adresse avant de vous connecter.
+            </p>
+          </div>
+
+          {resendSuccess && (
+            <div className="rounded-lg bg-emerald-50 p-2.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300">
+              Un nouveau lien de confirmation vient d’être envoyé.
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2 pt-2">
+            <Button
+              type="button"
+              onClick={() => {
+                setAwaitingEmailConfirm(false)
+                setResendSuccess(false)
+                onClose()
+              }}
+              className="w-full bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs"
+            >
+              Aller à la connexion
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              loading={resendingEmail}
+              onClick={async () => {
+                setResendingEmail(true)
+                setResendSuccess(false)
+                await resendConfirmationEmail(email.trim().toLowerCase())
+                setResendingEmail(false)
+                setResendSuccess(true)
+              }}
+              className="w-full text-xs text-gray-600 dark:text-gray-300"
+            >
+              Renvoyer l'email de confirmation
+            </Button>
+          </div>
+        </div>
+      ) : (
+      <>
       {/* Barre d'étapes */}
       <div className="mb-5 border-b border-gray-100 pb-3 dark:border-[#262626]">
         <div className="flex items-center justify-between text-xs font-semibold">
@@ -885,6 +953,8 @@ export function RestaurantOnboardingModal({
           handleFinalSubmit(true, reference)
         }}
       />
+      </>
+      )}
     </Modal>
   )
 }

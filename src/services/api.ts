@@ -35,6 +35,16 @@ export async function updatePassword(newPassword: string) {
   })
 }
 
+export async function resendConfirmationEmail(email: string) {
+  return supabase.auth.resend({
+    type: 'signup',
+    email,
+    options: {
+      emailRedirectTo: `${window.location.origin}/login`,
+    },
+  })
+}
+
 export async function signUp(
   email: string,
   password: string,
@@ -84,7 +94,14 @@ export async function signUp(
     .single()
 
   if (restError) return { data: null, error: restError }
-  return { data: { user: data.user, restaurant }, error: null }
+  return {
+    data: {
+      user: data.user,
+      restaurant,
+      needsEmailConfirmation: !data.session,
+    },
+    error: null,
+  }
 }
 
 export interface RestaurantOnboardingPayload {
@@ -110,7 +127,13 @@ export interface RestaurantOnboardingPayload {
 }
 
 export async function signUpWithOnboarding(payload: RestaurantOnboardingPayload) {
-  const { data, error } = await supabase.auth.signUp({ email: payload.email, password: payload.password })
+  const { data, error } = await supabase.auth.signUp({
+    email: payload.email,
+    password: payload.password,
+    options: {
+      emailRedirectTo: `${window.location.origin}/login`,
+    },
+  })
   if (error || !data?.user) return { data: null, error: error || new Error("Impossible de créer l'utilisateur.") }
 
   // Détection d'un email déjà existant (Supabase renvoie identities: [] quand Confirm Email est activé pour masquer l'énumération)
@@ -183,7 +206,14 @@ export async function signUpWithOnboarding(payload: RestaurantOnboardingPayload)
     }
     return { data: null, error: restError }
   }
-  return { data: { user: data.user, restaurant }, error: null }
+  return {
+    data: {
+      user: data.user,
+      restaurant,
+      needsEmailConfirmation: !data.session,
+    },
+    error: null,
+  }
 }
 
 export async function renewRestaurantSubscription(

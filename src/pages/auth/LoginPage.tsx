@@ -4,7 +4,7 @@ import { AlertCircle, Lock, ArrowLeft, CheckCircle2 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { AppLogo } from '@/components/ui/AppLogo'
-import { signIn, resetPassword } from '@/services/api'
+import { signIn, resetPassword, resendConfirmationEmail } from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
 import { usePwaStore } from '@/stores/pwaStore'
 import { config } from '@/config'
@@ -16,6 +16,9 @@ export function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [needsEmailConfirm, setNeedsEmailConfirm] = useState(false)
+  const [resendingConfirm, setResendingConfirm] = useState(false)
+  const [resendConfirmSuccess, setResendConfirmSuccess] = useState(false)
   const [loading, setLoading] = useState(false)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
 
@@ -31,6 +34,8 @@ export function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
+    setNeedsEmailConfirm(false)
+    setResendConfirmSuccess(false)
     setLoading(true)
 
     const cleanEmail = email.trim().toLowerCase()
@@ -51,7 +56,8 @@ export function LoginPage() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erreur de connexion'
       if (msg.includes('Email not confirmed')) {
-        setError('Email non confirmé par Supabase Auth. Veuillez vérifier vos emails.')
+        setNeedsEmailConfirm(true)
+        setError('Email non confirmé. Veuillez cliquer sur le lien reçu dans votre boîte mail.')
       } else if (msg.includes('Invalid login credentials')) {
         setError('Email ou mot de passe incorrect.')
       } else {
@@ -144,9 +150,34 @@ export function LoginPage() {
               </div>
 
               {error && (
-                <div className="flex items-center gap-2 rounded-md bg-red-50 p-3 text-xs text-red-600 dark:bg-red-950/40 dark:text-red-400 border border-red-200 dark:border-red-900">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{error}</span>
+                <div className="space-y-2 rounded-md bg-red-50 p-3 text-xs text-red-600 dark:bg-red-950/40 dark:text-red-400 border border-red-200 dark:border-red-900">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                  {needsEmailConfirm && email.trim() && (
+                    <button
+                      type="button"
+                      disabled={resendingConfirm}
+                      onClick={async () => {
+                        setResendingConfirm(true)
+                        setResendConfirmSuccess(false)
+                        await resendConfirmationEmail(email.trim().toLowerCase())
+                        setResendingConfirm(false)
+                        setResendConfirmSuccess(true)
+                      }}
+                      className="font-bold underline hover:text-red-800 dark:hover:text-red-300 disabled:opacity-50"
+                    >
+                      {resendingConfirm ? 'Envoi en cours...' : 'Renvoyer le lien de confirmation par email'}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {resendConfirmSuccess && (
+                <div className="flex items-center gap-2 rounded-md bg-emerald-50 p-3 text-xs text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>Nouveau lien de confirmation envoyé ! Vérifiez votre boîte mail.</span>
                 </div>
               )}
 
