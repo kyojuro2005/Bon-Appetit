@@ -125,10 +125,10 @@ export function AdminLayout() {
   ]
 
   return (
-    <div className="flex min-h-screen flex-col lg:flex-row overflow-x-hidden bg-white dark:bg-[#12100E] text-stone-900 dark:text-stone-100">
-      {/* Sidebar Desktop (masquée si compte suspendu : plus rien d'autre ne marche) */}
+    <div className="flex min-h-screen lg:h-screen lg:overflow-hidden flex-col lg:flex-row overflow-x-hidden bg-white dark:bg-[#12100E] text-stone-900 dark:text-stone-100">
+      {/* Sidebar Desktop figée (et scrollable indépendamment si petit écran) */}
       {!isAccountSuspended && (
-        <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:border-r lg:border-gray-200 lg:bg-white lg:dark:border-[#2C2622] lg:dark:bg-[#1A1715]">
+        <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:h-full lg:overflow-y-auto lg:border-r lg:border-gray-200 lg:bg-white lg:dark:border-[#2C2622] lg:dark:bg-[#1A1715]">
         {/* Logo / Nom */}
         <div className="flex items-center gap-3 border-b border-gray-100 px-4 py-4 dark:border-[#2C2622]">
           {restaurant?.logo_url ? (
@@ -219,8 +219,8 @@ export function AdminLayout() {
         </aside>
       )}
 
-      {/* Zone de contenu principale */}
-      <div className="flex flex-1 min-w-0 flex-col pb-20 lg:pb-0 bg-white dark:bg-[#12100E]">
+      {/* Zone de contenu principale (scroll indépendant à droite) */}
+      <div className="flex flex-1 min-w-0 flex-col lg:h-full lg:overflow-y-auto pb-20 lg:pb-0 bg-white dark:bg-[#12100E]">
         {/* Barre de navigation rapide Mobile & Tablette pour accéder à tous les onglets (dont Tarifs, Analyse, Historique) */}
         {!isAccountSuspended && (
           <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto border-b border-gray-100 bg-white px-3 py-2 dark:border-[#2C2622] dark:bg-[#1A1715]">
@@ -449,7 +449,7 @@ export function AdminPageHeader({
   action?: React.ReactNode
 }) {
   return (
-    <header className="border-b border-gray-100 bg-white px-4 py-4 dark:border-[#2C2622] dark:bg-[#1A1715] lg:px-8 flex items-center justify-between gap-4">
+    <header className="sticky top-0 z-20 border-b border-gray-100 bg-white/95 backdrop-blur-xs px-4 py-4 dark:border-[#2C2622] dark:bg-[#1A1715]/95 lg:px-8 flex items-center justify-between gap-4">
       <div>
         <h1 className="text-xl font-bold tracking-tight text-stone-900 dark:text-white">{title}</h1>
         {subtitle && <p className="mt-0.5 text-sm text-stone-500 dark:text-stone-400">{subtitle}</p>}
