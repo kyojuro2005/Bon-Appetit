@@ -257,12 +257,26 @@ CREATE POLICY "Master manage all menu items"
   USING (is_master())
   WITH CHECK (is_master());
 
+CREATE OR REPLACE FUNCTION public.is_restaurant_publicly_active(p_restaurant_id UUID)
+RETURNS BOOLEAN AS $$
+BEGIN
+  RETURN EXISTS (
+    SELECT 1
+    FROM public.restaurants
+    WHERE id = p_restaurant_id
+      AND is_active = true
+  );
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+GRANT EXECUTE ON FUNCTION public.is_restaurant_publicly_active(UUID) TO anon, authenticated;
+
 DROP POLICY IF EXISTS "Public read available menu items" ON menu_items;
 CREATE POLICY "Public read available menu items"
   ON menu_items FOR SELECT
   USING (
     is_available = true
-    AND restaurant_id IN (SELECT id FROM restaurants WHERE is_active = true)
+    AND public.is_restaurant_publicly_active(restaurant_id)
   );
 
 -- Politiques commandes (plus d'insertion ni de lecture publique directe)
