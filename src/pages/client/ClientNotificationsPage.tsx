@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Bell, ChefHat, Utensils, CheckCircle2, Clock, ArrowRight, UtensilsCrossed } from 'lucide-react'
-import { fetchRestaurantBySlug, fetchClientOrders, subscribeToOrders } from '@/services/api'
+import { fetchRestaurantBySlug, fetchClientOrders } from '@/services/api'
 import { getClientSessionId, formatTime } from '@/lib/utils'
-import { soundNotifier } from '@/lib/audio'
 import type { Order, OrderStatus } from '@/types'
 
 export function ClientNotificationsPage() {
@@ -14,36 +13,33 @@ export function ClientNotificationsPage() {
   useEffect(() => {
     if (!slug) return
     const clientSessionId = getClientSessionId()
+    let active = true
+    let intervalId: number | undefined
 
     fetchRestaurantBySlug(slug).then((resto) => {
+      if (!active) return
       if (!resto) {
         setLoading(false)
         return
       }
 
       fetchClientOrders(resto.id, clientSessionId).then((data) => {
+        if (!active) return
         setOrders(data)
         setLoading(false)
       })
 
-      // Écoute en temps réel des changements
-      const channel = subscribeToOrders(resto.id, (updatedOrder) => {
-        if (updatedOrder.client_session_id === clientSessionId) {
-          soundNotifier.playNewOrderSound()
-          setOrders((prev) => {
-            const exists = prev.find((o) => o.id === updatedOrder.id)
-            if (exists) {
-              return prev.map((o) => (o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o))
-            }
-            return [updatedOrder, ...prev]
-          })
-        }
-      })
-
-      return () => {
-        channel.unsubscribe()
-      }
+      intervalId = window.setInterval(() => {
+        fetchClientOrders(resto.id, clientSessionId).then((data) => {
+          if (active) setOrders(data)
+        })
+      }, 10000)
     })
+
+    return () => {
+      active = false
+      if (intervalId) window.clearInterval(intervalId)
+    }
   }, [slug])
 
   const getStatusIcon = (status: OrderStatus) => {

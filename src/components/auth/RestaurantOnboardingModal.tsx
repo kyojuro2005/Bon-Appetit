@@ -20,11 +20,12 @@ import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Textarea } from '@/components/ui/Textarea'
 import { PaymentModal } from '@/components/payment/PaymentModal'
-import { formatPrice } from '@/lib/utils'
+import { formatPrice, maskCardNumber } from '@/lib/utils'
 import { soundNotifier } from '@/lib/audio'
 import {
   signUpStep1,
   createRestaurantAfterVerification,
+  fetchRestaurantByOwner,
   signIn,
   resendConfirmationEmail,
   type RestaurantOnboardingPayload,
@@ -152,6 +153,8 @@ export function RestaurantOnboardingModal({
   // ÉTAPE 4 : Abonnement
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlan>('trial')
   const [paymentModalOpen, setPaymentModalOpen] = useState(false)
+  const [createdOnboardingResto, setCreatedOnboardingResto] = useState<Restaurant | null>(null)
+  const [onboardingActiveUser, setOnboardingActiveUser] = useState<any>(null)
 
   // Détection GPS native
   const handleDetectGPS = () => {
@@ -180,7 +183,7 @@ export function RestaurantOnboardingModal({
       if (!ownerName.trim()) return setError('Le nom du responsable est requis.')
       const cleanEmail = email.trim().toLowerCase()
       if (!cleanEmail || !cleanEmail.includes('@')) return setError('Adresse email valide requise.')
-      if (password.length < 6) return setError('Le mot de passe doit comporter au moins 6 caractères.')
+      if (password.length < 8) return setError('Le mot de passe doit comporter au moins 8 caractères.')
       if (password !== confirmPassword) return setError('Les mots de passe ne correspondent pas.')
 
       setLoading(true)
@@ -248,50 +251,10 @@ export function RestaurantOnboardingModal({
     }
   }
 
-  // Soumission finale de l'onboarding
-  const handleFinalSubmit = async (_paidOnline = false, _paymentRef?: string) => {
+  // Soumission finale de l'onboarding (crée d'abord en essai côté serveur ; un plan payant ouvre SasPay ensuite)
+  const handleFinalSubmit = async (requirePaidCheckout = false) => {
     setLoading(true)
     setError('')
-
-    // Extraire les infos carte (soit du moyen principal, soit d'un moyen additionnel)
-    const cardInAdditionals = additionalPayments.find((p) => p.operator === 'card')
-    const finalCardHolder = paymentOpPrimary === 'card'
-      ? paymentCardHolder.trim()
-      : cardInAdditionals?.cardHolder?.trim()
-    const finalCardNumber = paymentOpPrimary === 'card'
-      ? paymentCardNumber.trim()
-      : cardInAdditionals?.cardNumber?.trim()
-    const finalCardExpiry = paymentOpPrimary === 'card'
-      ? paymentCardExpiry.trim()
-      : cardInAdditionals?.cardExpiry?.trim()
-
-    // Regrouper les numéros mobiles secondaires
-    const secondaryMobiles = additionalPayments
-      .filter((p) => p.operator !== 'card' && p.phone.trim())
-      .map((p) => `${p.operator === 'mixx' ? 'Mixx' : 'Flooz'}: ${p.phone.trim()}`)
-
-    const firstAdditional = additionalPayments[0]
-
-    const payload: Omit<RestaurantOnboardingPayload, 'password'> = {
-      email: (email || initialEmail || localVerifiedUser?.email || '').trim().toLowerCase(),
-      ownerName: (ownerName || initialOwnerName || 'Gérant').trim(),
-      restaurantName: restaurantName.trim(),
-      slogan: slogan.trim() || undefined,
-      description: description.trim() || undefined,
-      city: city.trim() || 'Lomé',
-      district: district.trim() || undefined,
-      landmark: landmark.trim() || undefined,
-      latitude,
-      longitude,
-      paymentPhonePrimary: paymentOpPrimary === 'card' ? paymentCardNumber.trim() : paymentPhonePrimary.trim(),
-      paymentPhoneSecondary: secondaryMobiles.length > 0 ? secondaryMobiles.join(' | ') : (firstAdditional?.phone?.trim() || undefined),
-      paymentOperatorPrimary: paymentOpPrimary,
-      paymentOperatorSecondary: firstAdditional?.operator || undefined,
-      paymentCardNumber: finalCardNumber || undefined,
-      paymentCardExpiry: finalCardExpiry || undefined,
-      paymentCardHolder: finalCardHolder || undefined,
-      subscriptionPlan: selectedPlan,
-    }
 
     try {
       const { data: userData } = await supabase.auth.getUser()
@@ -300,15 +263,65 @@ export function RestaurantOnboardingModal({
         throw new Error('Session expirée. Veuillez confirmer votre email ou vous reconnecter.')
       }
 
+      if (createdOnboardingResto && requirePaidCheckout) {
+        setOnboardingActiveUser(activeUser)
+        setPaymentModalOpen(true)
+        return
+      }
+
+      // Extraire les infos carte (masquage strict PCI)
+      const cardInAdditionals = additionalPayments.find((p) => p.operator === 'card')
+      const finalCardHolder = paymentOpPrimary === 'card'
+        ? paymentCardHolder.trim()
+        : cardInAdditionals?.cardHolder?.trim()
+      const rawCardNumber = paymentOpPrimary === 'card'
+        ? paymentCardNumber.trim()
+        : cardInAdditionals?.cardNumber?.trim()
+      const finalCardNumber = maskCardNumber(rawCardNumber)
+
+      // Regrouper les numéros mobiles secondaires
+      const secondaryMobiles = additionalPayments
+        .filter((p) => p.operator !== 'card' && p.phone.trim())
+        .map((p) => `${p.operator === 'mixx' ? 'Mixx' : 'Flooz'}: ${p.phone.trim()}`)
+
+      const firstAdditional = additionalPayments[0]
+
+      const payload: Omit<RestaurantOnboardingPayload, 'password'> = {
+        email: (email || initialEmail || localVerifiedUser?.email || '').trim().toLowerCase(),
+        ownerName: (ownerName || initialOwnerName || 'Gérant').trim(),
+        restaurantName: restaurantName.trim(),
+        slogan: slogan.trim() || undefined,
+        description: description.trim() || undefined,
+        city: city.trim() || 'Lomé',
+        district: district.trim() || undefined,
+        landmark: landmark.trim() || undefined,
+        latitude,
+        longitude,
+        paymentPhonePrimary: paymentOpPrimary === 'card' ? (finalCardNumber || 'Carte activée') : paymentPhonePrimary.trim(),
+        paymentPhoneSecondary: secondaryMobiles.length > 0 ? secondaryMobiles.join(' | ') : (firstAdditional?.phone?.trim() || undefined),
+        paymentOperatorPrimary: paymentOpPrimary,
+        paymentOperatorSecondary: firstAdditional?.operator || undefined,
+        paymentCardNumber: finalCardNumber || undefined,
+        paymentCardExpiry: undefined,
+        paymentCardHolder: finalCardHolder || undefined,
+        subscriptionPlan: 'trial',
+      }
+
       const { data: createdResto, error: err } = await createRestaurantAfterVerification(
         activeUser.id,
         payload
       )
       if (err) throw err
       if (createdResto) {
-        localStorage.removeItem('bon-appetit-onboarding-draft')
-        soundNotifier.playActionSuccessSound()
-        onSuccess(activeUser, createdResto)
+        setCreatedOnboardingResto(createdResto)
+        setOnboardingActiveUser(activeUser)
+        if (requirePaidCheckout) {
+          setPaymentModalOpen(true)
+        } else {
+          localStorage.removeItem('bon-appetit-onboarding-draft')
+          soundNotifier.playActionSuccessSound()
+          onSuccess(activeUser, createdResto)
+        }
       }
     } catch (err: any) {
       setError(err.message || "Erreur lors de la création de l'établissement.")
@@ -321,7 +334,7 @@ export function RestaurantOnboardingModal({
     if (selectedPlan === 'trial') {
       handleFinalSubmit(false)
     } else {
-      setPaymentModalOpen(true)
+      handleFinalSubmit(true)
     }
   }
 
@@ -1024,12 +1037,22 @@ export function RestaurantOnboardingModal({
         open={paymentModalOpen}
         onClose={() => setPaymentModalOpen(false)}
         totalAmount={SUBSCRIPTION_PLANS_CONFIG[selectedPlan]?.price || 0}
-        restaurantName="Abonnement Bon Appétit SaaS"
+        restaurantName={`Abonnement Bon Appétit : ${SUBSCRIPTION_PLANS_CONFIG[selectedPlan]?.name || ''}`}
         defaultPhone={paymentPhonePrimary}
         defaultCustomerName={ownerName}
-        onPaymentSuccess={({ reference }) => {
+        subscriptionContext={
+          createdOnboardingResto && selectedPlan !== 'trial'
+            ? { restaurantId: createdOnboardingResto.id, plan: selectedPlan }
+            : undefined
+        }
+        onPaymentSuccess={async () => {
           setPaymentModalOpen(false)
-          handleFinalSubmit(true, reference)
+          if (onboardingActiveUser && createdOnboardingResto) {
+            const refreshed = await fetchRestaurantByOwner(onboardingActiveUser.id)
+            localStorage.removeItem('bon-appetit-onboarding-draft')
+            soundNotifier.playActionSuccessSound()
+            onSuccess(onboardingActiveUser, refreshed || createdOnboardingResto)
+          }
         }}
       />
       </>

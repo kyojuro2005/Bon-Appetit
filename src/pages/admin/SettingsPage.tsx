@@ -39,7 +39,7 @@ import { Input } from '@/components/ui/Input'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
 import { updateRestaurant, logActivity, uploadRestaurantLogo, fetchRestaurantByOwner, signOut } from '@/services/api'
-import { getClientUrl, hashPassword, formatPrice } from '@/lib/utils'
+import { getClientUrl, hashPassword, formatPrice, escapeHtml, maskCardNumber } from '@/lib/utils'
 import { SUBSCRIPTION_PLANS_CONFIG, type SubscriptionPlan } from '@/types'
 import { PaymentModal } from '@/components/payment/PaymentModal'
 
@@ -345,8 +345,10 @@ export function SettingsPage() {
     const svgData = new XMLSerializer().serializeToString(svg)
     const printWindow = window.open('', '_blank')
     if (!printWindow) return
+    const safeName = escapeHtml(restaurant.name)
+    const safeUrl = escapeHtml(clientUrl)
     printWindow.document.write(`
-      <html><head><title>QR Code : ${restaurant.name}</title>
+      <html><head><title>QR Code : ${safeName}</title>
       <style>
         body { margin: 0; display: flex; align-items: center; justify-content: center; min-height: 100vh; font-family: sans-serif; background: white; }
         .card { text-align: center; padding: 24px; border: 2px solid #dc2626; border-radius: 12px; max-width: 280px; }
@@ -357,10 +359,10 @@ export function SettingsPage() {
         .cta { font-size: 10px; font-weight: 700; color: #dc2626; margin-top: 6px; letter-spacing: 0.5px; }
       </style></head><body>
       <div class="card">
-        <h1>${restaurant.name}</h1>
+        <h1>${safeName}</h1>
         <p>Scannez ce QR code pour consulter notre menu et passer commande.</p>
         <img src="data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svgData)))}" alt="QR Code" />
-        <p class="url">${clientUrl}</p>
+        <p class="url">${safeUrl}</p>
         <p class="cta">BON APPÉTIT !</p>
       </div>
       </body></html>
@@ -375,17 +377,15 @@ export function SettingsPage() {
     if (!restaurant) return
     setSavingPayment(true)
 
-    // Extraire les infos carte (soit du moyen principal, soit d'un moyen additionnel)
+    // Extraire les infos carte (masquage strict PCI : seuls les 4 derniers chiffres sont conservés)
     const cardInAdditionals = additionalSettingsPayments.find((p) => p.operator === 'card')
     const finalCardHolder = primaryOperator === 'card'
       ? primaryCardHolder.trim()
       : cardInAdditionals?.cardHolder?.trim()
-    const finalCardNumber = primaryOperator === 'card'
+    const rawCardNumber = primaryOperator === 'card'
       ? primaryCardNumber.trim()
       : cardInAdditionals?.cardNumber?.trim()
-    const finalCardExpiry = primaryOperator === 'card'
-      ? primaryCardExpiry.trim()
-      : cardInAdditionals?.cardExpiry?.trim()
+    const finalCardNumber = maskCardNumber(rawCardNumber)
 
     // Regrouper les secondaires mobiles
     const secondaryMobiles = additionalSettingsPayments
@@ -396,9 +396,9 @@ export function SettingsPage() {
 
     const { data } = await updateRestaurant(restaurant.id, {
       payment_operator_primary: primaryOperator,
-      payment_phone_primary: primaryOperator === 'card' ? primaryCardNumber.trim() : primaryPhone.trim(),
+      payment_phone_primary: primaryOperator === 'card' ? (finalCardNumber || 'Carte activée') : primaryPhone.trim(),
       payment_card_number: finalCardNumber || null,
-      payment_card_expiry: finalCardExpiry || null,
+      payment_card_expiry: null,
       payment_card_holder: finalCardHolder || null,
       payment_operator_secondary: firstAdditional?.operator || null,
       payment_phone_secondary: secondaryMobiles.length > 0 ? secondaryMobiles.join(' | ') : (firstAdditional?.phone?.trim() || null),

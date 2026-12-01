@@ -127,6 +127,22 @@ export function exportOrdersToCSV(orders: Order[], restaurantName: string = 'res
   URL.revokeObjectURL(url)
 }
 
+export function escapeHtml(input: string): string {
+  return String(input)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+export function maskCardNumber(card?: string | null): string | undefined {
+  if (!card) return undefined
+  const digits = card.replace(/\D/g, '')
+  if (digits.length < 4) return undefined
+  return `**** **** **** ${digits.slice(-4)}`
+}
+
 export interface RestaurantPaymentChannels {
   tmoney: string | null
   flooz: string | null
@@ -140,15 +156,18 @@ export function getRestaurantPaymentChannels(
     payment_operator_secondary?: 'mixx' | 'flooz' | 'card' | null
     payment_phone_secondary?: string | null
     payment_card_number?: string | null
+    has_tmoney?: boolean
+    has_flooz?: boolean
+    has_card?: boolean
   } | null
 ): RestaurantPaymentChannels {
   if (!restaurant) {
     return { tmoney: null, flooz: null, card: false }
   }
 
-  let tmoney: string | null = null
-  let flooz: string | null = null
-  let card = Boolean(restaurant.payment_card_number?.trim())
+  let tmoney: string | null = restaurant.has_tmoney ? 'configured' : null
+  let flooz: string | null = restaurant.has_flooz ? 'configured' : null
+  let card = Boolean(restaurant.has_card || restaurant.payment_card_number?.trim())
 
   if (restaurant.payment_operator_primary === 'mixx' && restaurant.payment_phone_primary?.trim()) {
     tmoney = restaurant.payment_phone_primary.trim()

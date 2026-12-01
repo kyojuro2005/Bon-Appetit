@@ -1,8 +1,24 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+function getCorsHeaders(req: Request): Record<string, string> {
+  const origin = req.headers.get('origin') || ''
+  const appUrl = (Deno.env.get('APP_URL') || '').replace(/\/$/, '')
+  const allowedOrigins = [
+    'https://bon-appetit-n8e1.onrender.com',
+    ...(appUrl ? [appUrl] : []),
+  ]
+  const isLocalDev = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+  const allowOrigin =
+    allowedOrigins.includes(origin) || isLocalDev
+      ? origin
+      : 'https://bon-appetit-n8e1.onrender.com'
+
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+  }
 }
 
 const SASPAY_BASE_URL = 'https://api.saspay.me/api/v1'
@@ -14,6 +30,8 @@ const PLAN_PRICES: Record<string, { amount: string; durationDays: number; label:
 }
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req)
+
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
   }
@@ -22,19 +40,22 @@ Deno.serve(async (req) => {
     const saspayApiKey = Deno.env.get('SASPAY_API_KEY')
     const supabaseUrl = Deno.env.get('SUPABASE_URL')
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
-    const appUrl = (Deno.env.get('APP_URL') || req.headers.get('origin') || '').replace(/\/$/, '')
+    const appUrl = (
+      Deno.env.get('APP_URL') ||
+      (req.headers.get('origin') || 'https://bon-appetit-n8e1.onrender.com')
+    ).replace(/\/$/, '')
 
-    if (!saspayApiKey) {
+    if (!saspayApiKey || !supabaseUrl || !supabaseServiceKey) {
       return new Response(
         JSON.stringify({
-          error: 'Configuration SasPay manquante côté serveur (SASPAY_API_KEY).',
+          error: 'Configuration SasPay manquante côté serveur.',
         }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       )
     }
 
     const authHeader = req.headers.get('Authorization')
-    if (!authHeader || !supabaseUrl || !supabaseServiceKey) {
+    if (!authHeader) {
       return new Response(
         JSON.stringify({ error: 'Authentification requise.' }),
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -65,14 +86,14 @@ Deno.serve(async (req) => {
     }
 
     const planConfig = PLAN_PRICES[plan]
-    if (!planConfig) {
+    if (!restaurantId || !planConfig) {
       return new Response(
-        JSON.stringify({ error: 'Formule d’abonnement invalide.' }),
+        JSON.stringify({ error: 'Formule d’abonnement ou établissement invalide.' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       )
     }
 
-    // Vérifier que le restaurant appartient à l'utilisateur
+    // Vérifier que le restaurant appartient à l'utilisateur authentifié
     const { data: restaurant, error: restError } = await supabaseAdmin
       .from('restaurants')
       .select('id, owner_id, name, owner_name, owner_email, owner_phone')
@@ -94,7 +115,7 @@ Deno.serve(async (req) => {
     const lastName = nameParts.slice(1).join(' ') || 'BonAppetit'
 
     let saspayResponse: Response
-    let createdFlow: 'checkout' | 'softpay' = flow === 'softpay' && network && phone ? 'softpay' : 'checkout'
+    const createdFlow: 'checkout' | 'softpay' = flow === 'softpay' && network && phone ? 'softpay' : 'checkout'
 
     if (createdFlow === 'softpay') {
       saspayResponse = await fetch(`${SASPAY_BASE_URL}/payments/softpay/`, {
@@ -171,7 +192,7 @@ Deno.serve(async (req) => {
     const saspaySessionId = createdFlow === 'checkout' ? payloadData.id : null
     const checkoutUrl = payloadData.checkout_url || null
 
-    await supabaseAdmin.from('subscription_payments').insert({
+    const { error: insertError } = await supabaseAdmin.from('subscription_payments').insert({
       restaurant_id: restaurant.id,
       plan,
       saspay_payment_id: saspayPaymentId,
@@ -189,6 +210,13 @@ Deno.serve(async (req) => {
       },
     })
 
+    if (insertError) {
+      return new Response(
+        JSON.stringify({ error: 'Impossible d’enregistrer la transaction en base.' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
     return new Response(
       JSON.stringify({
         idempotencyKey,
@@ -200,9 +228,9 @@ Deno.serve(async (req) => {
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
-  } catch (err: any) {
+  } catch {
     return new Response(
-      JSON.stringify({ error: err?.message || 'Erreur interne serveur.' }),
+      JSON.stringify({ error: 'Erreur interne serveur.' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
   }

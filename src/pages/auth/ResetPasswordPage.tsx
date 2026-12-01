@@ -73,8 +73,8 @@ export function ResetPasswordPage() {
     e.preventDefault()
     setError(null)
 
-    if (password.length < 6) {
-      setError('Le mot de passe doit comporter au moins 6 caractères.')
+    if (password.length < 8) {
+      setError('Le mot de passe doit comporter au moins 8 caractères.')
       return
     }
 
@@ -155,6 +155,27 @@ export function ResetPasswordPage() {
               <ArrowRight className="h-4 w-4" />
             </Button>
           </div>
+        ) : !isRecoverySession ? (
+          <div className="space-y-4 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
+              <AlertCircle className="h-6 w-6" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-base font-bold text-gray-900 dark:text-white">
+                Lien de réinitialisation invalide ou expiré
+              </h2>
+              <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
+                Aucune session de récupération valide n'a été détectée. Veuillez effectuer une nouvelle demande depuis la page de connexion.
+              </p>
+            </div>
+            <Button
+              type="button"
+              onClick={() => navigate('/login')}
+              className="w-full bg-brand-600 hover:bg-brand-700 text-white font-bold"
+            >
+              Retour à la connexion
+            </Button>
+          </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="text-left">
@@ -166,18 +187,9 @@ export function ResetPasswordPage() {
                 Définir un nouveau mot de passe
               </h2>
               <p className="mt-1 text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
-                Choisissez un nouveau mot de passe d'au moins 6 caractères pour sécuriser l'accès à votre établissement.
+                Choisissez un nouveau mot de passe d'au moins 8 caractères pour sécuriser l'accès à votre établissement.
               </p>
             </div>
-
-            {!isRecoverySession && (
-              <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                <span>
-                  Lien de récupération direct détecté. Veuillez renseigner votre nouveau mot de passe pour valider le changement.
-                </span>
-              </div>
-            )}
 
             <div className="relative">
               <Input
@@ -185,9 +197,9 @@ export function ResetPasswordPage() {
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Au moins 6 caractères"
+                placeholder="Au moins 8 caractères"
                 required
-                minLength={6}
+                minLength={8}
                 autoComplete="new-password"
               />
               <button
@@ -208,7 +220,7 @@ export function ResetPasswordPage() {
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Retapez votre mot de passe"
                 required
-                minLength={6}
+                minLength={8}
                 autoComplete="new-password"
               />
               <button

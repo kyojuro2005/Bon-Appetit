@@ -6,30 +6,28 @@ const PLAN_DURATIONS: Record<string, number> = {
   yearly: 365,
 }
 
+const MIN_PAYOUT_XOF = 2500
+
 async function fetchWithOptionalProxy(url: string, init: RequestInit): Promise<Response> {
   const fixieUrl = Deno.env.get('FIXIE_URL')
   if (!fixieUrl) {
     return fetch(url, init)
   }
 
-  try {
-    const parsed = new URL(fixieUrl)
-    const client = (Deno as any).createHttpClient({
-      proxy: {
-        url: `${parsed.protocol}//${parsed.hostname}:${parsed.port || '80'}`,
-        basicAuth:
-          parsed.username || parsed.password
-            ? {
-                username: decodeURIComponent(parsed.username),
-                password: decodeURIComponent(parsed.password),
-              }
-            : undefined,
-      },
-    })
-    return await fetch(url, { ...init, client } as any)
-  } catch {
-    return fetch(url, init)
-  }
+  const parsed = new URL(fixieUrl)
+  const client = (Deno as any).createHttpClient({
+    proxy: {
+      url: `${parsed.protocol}//${parsed.hostname}:${parsed.port || '80'}`,
+      basicAuth:
+        parsed.username || parsed.password
+          ? {
+              username: decodeURIComponent(parsed.username),
+              password: decodeURIComponent(parsed.password),
+            }
+          : undefined,
+    },
+  })
+  return await fetch(url, { ...init, client } as any)
 }
 
 function constantTimeEqual(a: string, b: string): boolean {
@@ -83,7 +81,6 @@ Deno.serve(async (req) => {
       return new Response('Server misconfigured', { status: 500 })
     }
 
-    // Lecture du corps brut avant tout parsing JSON (règle stricte HMAC)
     const rawBody = await req.text()
     const signature = req.headers.get('X-Webhook-Signature') || ''
     const timestamp = req.headers.get('X-Webhook-Timestamp') || ''
@@ -118,6 +115,20 @@ Deno.serve(async (req) => {
 
       const { data: orderTx } = await orderQuery.maybeSingle()
       if (orderTx && !orderTx.fulfilled_at) {
+        const verifiedAmount = data.amount ?? data.charged
+        if (verifiedAmount != null && Number(verifiedAmount) < Number(orderTx.amount)) {
+          return new Response(JSON.stringify({ error: 'Amount mismatch' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        if (data.currency && String(data.currency).toUpperCase() !== 'XOF') {
+          return new Response(JSON.stringify({ error: 'Currency mismatch' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+
         const now = new Date()
         const { data: updatedOrderTx } = await supabaseAdmin
           .from('order_payments')
@@ -161,9 +172,25 @@ Deno.serve(async (req) => {
               unit_price: item.unitPrice,
             }))
             if (orderItems.length > 0) await supabaseAdmin.from('order_items').insert(orderItems)
+
+            await supabaseAdmin.from('activity_logs').insert({
+              restaurant_id: op.restaurantId,
+              action_type: 'order_created',
+              description: `Commande prépayée SasPay de ${op.totalAmount} FCFA`,
+              metadata: { order_id: newOrder.id },
+            })
+
+            await supabaseAdmin.from('notifications').insert({
+              restaurant_id: op.restaurantId,
+              title: 'Nouvelle commande payée',
+              message: `Précommande de ${op.totalAmount} FCFA réglée en ligne.`,
+            })
           }
 
           if (saspayApiKey && updatedOrderTx.recipient_phone) {
+            const recipientPhone = updatedOrderTx.recipient_phone
+            const recipientMethod = updatedOrderTx.recipient_method || 'tmoney_tg'
+
             await supabaseAdmin
               .from('order_payments')
               .update({ payout_status: 'QUEUED', payout_error: null })
@@ -174,6 +201,8 @@ Deno.serve(async (req) => {
               .from('order_payments')
               .select('id, amount, net_amount')
               .eq('restaurant_id', updatedOrderTx.restaurant_id)
+              .eq('recipient_phone', recipientPhone)
+              .eq('recipient_method', recipientMethod)
               .eq('status', 'SUCCESS')
               .in('payout_status', ['QUEUED', 'FAILED'])
               .is('payout_batch_id', null)
@@ -183,7 +212,7 @@ Deno.serve(async (req) => {
               0
             )
 
-            if (queuedList && totalPending >= 2500) {
+            if (queuedList && totalPending >= MIN_PAYOUT_XOF) {
               const batchId = crypto.randomUUID()
               const { data: lockedRows } = await supabaseAdmin
                 .from('order_payments')
@@ -213,14 +242,14 @@ Deno.serve(async (req) => {
                       amount: lockedTotal.toFixed(2),
                       currency: 'XOF',
                       country: 'TG',
-                      method: updatedOrderTx.recipient_method || 'tmoney_tg',
+                      method: recipientMethod,
                       description: `Reversement cumulé (${lockedRows.length} commande(s)) - ${updatedOrderTx.restaurant_id}`,
-                      recipient: { msisdn: updatedOrderTx.recipient_phone },
+                      recipient: { msisdn: recipientPhone },
                       customer: {
                         email: 'merchant@bonappetit.tg',
                         first_name: 'Restaurant',
                         last_name: 'Partenaire',
-                        phone: updatedOrderTx.recipient_phone,
+                        phone: recipientPhone,
                       },
                       metadata: { payout_batch_id: batchId, restaurant_id: updatedOrderTx.restaurant_id },
                     }),
@@ -235,10 +264,13 @@ Deno.serve(async (req) => {
                       payout_error: pResp.ok ? null : pJson?.error?.message || `HTTP ${pResp.status}`,
                     })
                     .eq('payout_batch_id', batchId)
-                } catch {
+                } catch (err: any) {
                   await supabaseAdmin
                     .from('order_payments')
-                    .update({ payout_batch_id: null, payout_status: 'FAILED' })
+                    .update({
+                      payout_status: 'PROCESSING',
+                      payout_error: err?.message || 'Timeout réseau : vérification requise avant relance.',
+                    })
                     .eq('payout_batch_id', batchId)
                 }
               }
@@ -246,6 +278,27 @@ Deno.serve(async (req) => {
           }
         }
       }
+      return new Response(JSON.stringify({ received: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+
+    if (
+      txType === 'client_order' &&
+      (eventName === 'transaction.failed' || eventName === 'transaction.cancelled') &&
+      (paymentId || idempotencyKey)
+    ) {
+      const targetStatus = eventName === 'transaction.failed' ? 'FAILED' : 'CANCELLED'
+      let orderFailQuery = supabaseAdmin
+        .from('order_payments')
+        .update({ status: targetStatus, updated_at: new Date().toISOString() })
+        .is('fulfilled_at', null)
+
+      if (idempotencyKey) orderFailQuery = orderFailQuery.eq('idempotency_key', idempotencyKey)
+      else orderFailQuery = orderFailQuery.eq('saspay_payment_id', paymentId)
+      await orderFailQuery
+
       return new Response(JSON.stringify({ received: true }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -260,6 +313,20 @@ Deno.serve(async (req) => {
       const { data: tx } = await query.maybeSingle()
 
       if (tx && !tx.fulfilled_at) {
+        const verifiedAmount = data.amount ?? data.charged
+        if (verifiedAmount != null && Number(verifiedAmount) < Number(tx.amount)) {
+          return new Response(JSON.stringify({ error: 'Amount mismatch' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        if (data.currency && String(data.currency).toUpperCase() !== 'XOF') {
+          return new Response(JSON.stringify({ error: 'Currency mismatch' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+
         const now = new Date()
         const { data: updatedTx } = await supabaseAdmin
           .from('subscription_payments')
@@ -289,8 +356,16 @@ Deno.serve(async (req) => {
               subscription_ends_at: endsAt.toISOString(),
               grace_period_ends_at: graceEndsAt.toISOString(),
               is_active: true,
+              suspension_reason: null,
             })
             .eq('id', tx.restaurant_id)
+
+          await supabaseAdmin.from('activity_logs').insert({
+            restaurant_id: tx.restaurant_id,
+            action_type: 'subscription_renewed',
+            description: `Abonnement ${tx.plan.toUpperCase()} activé via webhook SasPay (${tx.amount} XOF)`,
+            metadata: { saspay_payment_id: paymentId || tx.saspay_payment_id },
+          })
         }
       }
     } else if (

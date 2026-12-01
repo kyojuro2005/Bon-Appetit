@@ -18,7 +18,6 @@ import {
 import {
   fetchRestaurantBySlug,
   fetchClientOrders,
-  subscribeToOrders,
   cancelClientOrder,
   createRestaurantReview,
 } from '@/services/api'
@@ -67,34 +66,31 @@ export function ClientOrdersPage({ mode = 'orders' }: { mode?: 'orders' | 'histo
   useEffect(() => {
     if (!slug) return
     const sessionId = getClientSessionId()
+    let active = true
+    let intervalId: number | undefined
 
     fetchRestaurantBySlug(slug).then((resto) => {
+      if (!active) return
       if (!resto) {
         setLoading(false)
         return
       }
       setRestaurant(resto)
 
-      loadOrders(resto.id, sessionId).finally(() => setLoading(false))
-
-      // Écoute temps réel des commandes du client
-      const channel = subscribeToOrders(resto.id, (updatedOrder) => {
-        if (updatedOrder.client_session_id === sessionId) {
-          soundNotifier.playNewOrderSound()
-          setOrders((prev) => {
-            const exists = prev.find((o) => o.id === updatedOrder.id)
-            if (exists) {
-              return prev.map((o) => (o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o))
-            }
-            return [updatedOrder, ...prev]
-          })
-        }
+      loadOrders(resto.id, sessionId).finally(() => {
+        if (active) setLoading(false)
       })
 
-      return () => {
-        channel.unsubscribe()
-      }
+      // Actualisation périodique sécurisée des commandes de cette session uniquement
+      intervalId = window.setInterval(() => {
+        loadOrders(resto.id, sessionId)
+      }, 10000)
     })
+
+    return () => {
+      active = false
+      if (intervalId) window.clearInterval(intervalId)
+    }
   }, [slug])
 
   // Annulation de la commande si encore "En attente"

@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
-import { generateSlug } from '@/lib/utils'
+import { generateSlug, getClientSessionId, maskCardNumber } from '@/lib/utils'
 import { config } from '@/config'
 import type {
   Restaurant,
@@ -16,7 +16,6 @@ import type {
   PaymentStatus,
   SubscriptionPlan,
 } from '@/types'
-import { SUBSCRIPTION_PLANS_CONFIG } from '@/types'
 
 export async function signIn(email: string, password: string) {
   return supabase.auth.signInWithPassword({ email, password })
@@ -163,10 +162,10 @@ export async function createRestaurantAfterVerification(
   payload: Omit<RestaurantOnboardingPayload, 'password'>
 ) {
   const now = new Date()
-  const plan = payload.subscriptionPlan || 'trial'
-  const durationDays = SUBSCRIPTION_PLANS_CONFIG[plan]?.durationDays || 14
-  const endsAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000)
+  const trialDurationDays = 14
+  const endsAt = new Date(now.getTime() + trialDurationDays * 24 * 60 * 60 * 1000)
   const graceEndsAt = new Date(endsAt.getTime() + 2 * 24 * 60 * 60 * 1000)
+  const maskedCard = maskCardNumber(payload.paymentCardNumber)
 
   const slug = `${generateSlug(payload.restaurantName)}-${userId.slice(0, 8)}`
   const { data: restaurant, error: restError } = await supabase
@@ -189,11 +188,11 @@ export async function createRestaurantAfterVerification(
       payment_phone_secondary: payload.paymentPhoneSecondary || null,
       payment_operator_primary: payload.paymentOperatorPrimary || 'mixx',
       payment_operator_secondary: payload.paymentOperatorSecondary || null,
-      payment_card_number: payload.paymentCardNumber || null,
-      payment_card_expiry: payload.paymentCardExpiry || null,
+      payment_card_number: maskedCard || null,
+      payment_card_expiry: null,
       payment_card_holder: payload.paymentCardHolder || null,
-      subscription_status: plan === 'trial' ? 'trial' : 'active',
-      subscription_plan: plan,
+      subscription_status: 'trial',
+      subscription_plan: 'trial',
       subscription_started_at: now.toISOString(),
       subscription_ends_at: endsAt.toISOString(),
       grace_period_ends_at: graceEndsAt.toISOString(),
@@ -232,10 +231,10 @@ export async function signUpWithOnboarding(payload: RestaurantOnboardingPayload)
   }
 
   const now = new Date()
-  const plan = payload.subscriptionPlan || 'trial'
-  const durationDays = SUBSCRIPTION_PLANS_CONFIG[plan]?.durationDays || 14
-  const endsAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000)
+  const trialDurationDays = 14
+  const endsAt = new Date(now.getTime() + trialDurationDays * 24 * 60 * 60 * 1000)
   const graceEndsAt = new Date(endsAt.getTime() + 2 * 24 * 60 * 60 * 1000)
+  const maskedCard = maskCardNumber(payload.paymentCardNumber)
 
   const slug = `${generateSlug(payload.restaurantName)}-${data.user.id.slice(0, 8)}`
   const { data: restaurant, error: restError } = await supabase
@@ -258,11 +257,11 @@ export async function signUpWithOnboarding(payload: RestaurantOnboardingPayload)
       payment_phone_secondary: payload.paymentPhoneSecondary || null,
       payment_operator_primary: payload.paymentOperatorPrimary || 'mixx',
       payment_operator_secondary: payload.paymentOperatorSecondary || null,
-      payment_card_number: payload.paymentCardNumber || null,
-      payment_card_expiry: payload.paymentCardExpiry || null,
+      payment_card_number: maskedCard || null,
+      payment_card_expiry: null,
       payment_card_holder: payload.paymentCardHolder || null,
-      subscription_status: plan === 'trial' ? 'trial' : 'active',
-      subscription_plan: plan,
+      subscription_status: 'trial',
+      subscription_plan: 'trial',
       subscription_started_at: now.toISOString(),
       subscription_ends_at: endsAt.toISOString(),
       grace_period_ends_at: graceEndsAt.toISOString(),
@@ -294,41 +293,6 @@ export async function signUpWithOnboarding(payload: RestaurantOnboardingPayload)
     },
     error: null,
   }
-}
-
-export async function renewRestaurantSubscription(
-  restaurantId: string,
-  plan: SubscriptionPlan,
-  paymentMethod: string,
-  paymentReference?: string
-) {
-  const now = new Date()
-  const durationDays = SUBSCRIPTION_PLANS_CONFIG[plan]?.durationDays || 30
-  const endsAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000)
-  const graceEndsAt = new Date(endsAt.getTime() + 2 * 24 * 60 * 60 * 1000)
-
-  const { data, error } = await supabase
-    .from('restaurants')
-    .update({
-      subscription_status: 'active',
-      subscription_plan: plan,
-      subscription_ends_at: endsAt.toISOString(),
-      grace_period_ends_at: graceEndsAt.toISOString(),
-      is_active: true,
-    })
-    .eq('id', restaurantId)
-    .select()
-    .single()
-
-  if (!error) {
-    await logActivity(
-      restaurantId,
-      'subscription_renewed',
-      `Abonnement renouvelé (${plan.toUpperCase()} - ${SUBSCRIPTION_PLANS_CONFIG[plan].price} FCFA via ${paymentMethod})`,
-      { reference: paymentReference }
-    )
-  }
-  return { data, error }
 }
 
 export async function extendRestaurantSubscriptionByMaster(
@@ -373,13 +337,11 @@ export async function fetchRestaurantByOwner(ownerId: string): Promise<Restauran
 }
 
 export async function fetchRestaurantBySlug(slug: string): Promise<Restaurant | null> {
-  const { data, error } = await supabase
-    .from('restaurants')
-    .select('*')
-    .eq('slug', slug)
-    .single()
-  if (error) return null
-  return data
+  const { data, error } = await supabase.rpc('get_public_restaurant_by_slug', {
+    p_slug: slug,
+  })
+  if (error || !data) return null
+  return data as unknown as Restaurant
 }
 
 export async function updateRestaurant(
@@ -619,62 +581,32 @@ export async function fetchClientOrders(
   restaurantId: string,
   clientSessionId: string
 ): Promise<Order[]> {
-  const { data, error } = await supabase
-    .from('orders')
-    .select(`
-      *,
-      order_items (
-        *,
-        menu_item:menu_items (*)
-      )
-    `)
-    .eq('restaurant_id', restaurantId)
-    .eq('client_session_id', clientSessionId)
-    .order('created_at', { ascending: false })
-  if (error) return []
+  const { data, error } = await supabase.rpc('get_client_orders', {
+    p_restaurant_id: restaurantId,
+    p_client_session_id: clientSessionId,
+  })
+  if (error || !Array.isArray(data)) return []
   return data as Order[]
 }
 
 export async function createOrder(payload: CreateOrderPayload) {
-  const total = payload.items.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0)
+  const { data, error } = await supabase.rpc('create_onsite_order', {
+    p_restaurant_id: payload.restaurantId,
+    p_client_session_id: payload.clientSessionId,
+    p_customer_name: payload.customerName || null,
+    p_arrival_time: payload.arrivalTime,
+    p_notes: payload.notes || null,
+    p_items: payload.items.map((item) => ({
+      menuItemId: item.menuItemId,
+      quantity: item.quantity,
+    })),
+  })
 
-  const { data: order, error: orderError } = await supabase
-    .from('orders')
-    .insert({
-      restaurant_id: payload.restaurantId,
-      client_session_id: payload.clientSessionId,
-      customer_name: payload.customerName,
-      total_amount: total,
-      arrival_time: payload.arrivalTime,
-      notes: payload.notes,
-      status: 'pending',
-      payment_method: payload.paymentMethod || 'cash',
-      payment_status: payload.paymentStatus || 'pending',
-      payment_reference: payload.paymentReference || null,
-    })
-    .select()
-    .single()
+  if (error || !data) {
+    return { data: null, error }
+  }
 
-  if (orderError || !order) return { data: null, error: orderError }
-
-  const orderItems = payload.items.map((item) => ({
-    order_id: order.id,
-    menu_item_id: item.menuItemId,
-    quantity: item.quantity,
-    unit_price: item.unitPrice,
-  }))
-
-  const { error: itemsError } = await supabase.from('order_items').insert(orderItems)
-  if (itemsError) return { data: null, error: itemsError }
-
-  await logActivity(payload.restaurantId, 'order_created', `Nouvelle commande de ${total} FCFA (${payload.paymentMethod ? payload.paymentMethod.toUpperCase() : 'CASH'})`)
-  await createNotification(
-    payload.restaurantId,
-    'Nouvelle commande',
-    `Commande reçue pour ${formatArrivalTime(payload.arrivalTime)} (${payload.paymentStatus === 'paid' ? 'Payée' : 'À régler'})`
-  )
-
-  return { data: order, error: null }
+  return { data: data as Order, error: null }
 }
 
 export async function updateOrderPayment(
@@ -695,13 +627,6 @@ export async function updateOrderPayment(
     .eq('restaurant_id', restaurantId)
     .select()
     .single()
-}
-
-function formatArrivalTime(dateStr: string): string {
-  return new Date(dateStr).toLocaleString('fr-FR', {
-    hour: '2-digit',
-    minute: '2-digit',
-  })
 }
 
 export async function updateOrderStatus(orderId: string, status: OrderStatus, restaurantId: string) {
@@ -728,24 +653,14 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus, re
 }
 
 export async function cancelClientOrder(orderId: string, restaurantId: string) {
-  const { data, error } = await supabase
-    .from('orders')
-    .update({ status: 'reported' as OrderStatus })
-    .eq('id', orderId)
-    .eq('status', 'pending')
-    .select()
-    .single()
+  const clientSessionId = getClientSessionId()
+  const { data, error } = await supabase.rpc('cancel_client_order', {
+    p_order_id: orderId,
+    p_restaurant_id: restaurantId,
+    p_client_session_id: clientSessionId,
+  })
 
-  if (!error && data) {
-    await logActivity(restaurantId, 'order_status', 'Commande annulée par le client')
-    await createNotification(
-      restaurantId,
-      'Commande annulée',
-      `Le client a annulé la commande #${orderId.slice(0, 6).toUpperCase()}`
-    )
-  }
-
-  return { data, error }
+  return { data: data as Order | null, error }
 }
 
 
@@ -836,8 +751,35 @@ export async function toggleMenuItemAvailability(id: string, isAvailable: boolea
   return supabase.from('menu_items').update({ is_available: isAvailable }).eq('id', id).select().single()
 }
 
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+])
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+function getValidatedImageExt(file: File): string | null {
+  if (!ALLOWED_IMAGE_MIME_TYPES.has(file.type) || file.size > MAX_IMAGE_BYTES) {
+    return null
+  }
+  const map: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+  }
+  return map[file.type] || 'jpg'
+}
+
 export async function uploadMenuImage(file: File, restaurantId: string): Promise<string | null> {
-  const ext = file.name.split('.').pop()
+  const ext = getValidatedImageExt(file)
+  if (!ext) {
+    console.error('Image rejetée : format non supporté ou taille > 5 Mo')
+    return null
+  }
   const fileName = `${restaurantId}/${crypto.randomUUID()}.${ext}`
 
   const { error } = await supabase.storage.from('menu-images').upload(fileName, file)
@@ -851,7 +793,11 @@ export async function uploadMenuImage(file: File, restaurantId: string): Promise
 }
 
 export async function uploadRestaurantLogo(file: File, restaurantId: string): Promise<string | null> {
-  const ext = file.name.split('.').pop()
+  const ext = getValidatedImageExt(file)
+  if (!ext) {
+    console.error('Logo rejeté : format non supporté ou taille > 5 Mo')
+    return null
+  }
   const fileName = `${restaurantId}/logo_${Date.now()}.${ext}`
 
   const { error } = await supabase.storage.from('restaurant-logos').upload(fileName, file, { upsert: true })
@@ -887,12 +833,18 @@ export async function createRestaurantReview(
   review: Omit<RestaurantReview, 'id' | 'created_at'>
 ): Promise<{ data: RestaurantReview | null; error: Error | null }> {
   try {
-    const { data, error } = await supabase
-      .from('restaurant_reviews')
-      .insert(review)
-      .select()
-      .single()
-    return { data, error: error ? new Error(error.message) : null }
+    const { data, error } = await supabase.rpc('create_verified_review', {
+      p_restaurant_id: review.restaurant_id,
+      p_order_id: review.order_id,
+      p_client_session_id: getClientSessionId(),
+      p_customer_name: review.customer_name || null,
+      p_rating: review.rating,
+      p_comment: review.comment || null,
+    })
+    return {
+      data: (data as RestaurantReview) || null,
+      error: error ? new Error(error.message) : null,
+    }
   } catch (err: unknown) {
     return { data: null, error: err instanceof Error ? err : new Error(String(err)) }
   }

@@ -1,11 +1,28 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+function getCorsHeaders(req: Request): Record<string, string> {
+  const origin = req.headers.get('origin') || ''
+  const appUrl = (Deno.env.get('APP_URL') || '').replace(/\/$/, '')
+  const allowedOrigins = [
+    'https://bon-appetit-n8e1.onrender.com',
+    ...(appUrl ? [appUrl] : []),
+  ]
+  const isLocalDev = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+  const allowOrigin =
+    allowedOrigins.includes(origin) || isLocalDev
+      ? origin
+      : 'https://bon-appetit-n8e1.onrender.com'
+
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+  }
 }
 
 const SASPAY_BASE_URL = 'https://api.saspay.me/api/v1'
+const MIN_PAYOUT_XOF = 2500
 
 async function fetchWithOptionalProxy(url: string, init: RequestInit): Promise<Response> {
   const fixieUrl = Deno.env.get('FIXIE_URL')
@@ -13,27 +30,21 @@ async function fetchWithOptionalProxy(url: string, init: RequestInit): Promise<R
     return fetch(url, init)
   }
 
-  try {
-    const parsed = new URL(fixieUrl)
-    const client = (Deno as any).createHttpClient({
-      proxy: {
-        url: `${parsed.protocol}//${parsed.hostname}:${parsed.port || '80'}`,
-        basicAuth:
-          parsed.username || parsed.password
-            ? {
-                username: decodeURIComponent(parsed.username),
-                password: decodeURIComponent(parsed.password),
-              }
-            : undefined,
-      },
-    })
-    return await fetch(url, { ...init, client } as any)
-  } catch {
-    return fetch(url, init)
-  }
+  const parsed = new URL(fixieUrl)
+  const client = (Deno as any).createHttpClient({
+    proxy: {
+      url: `${parsed.protocol}//${parsed.hostname}:${parsed.port || '80'}`,
+      basicAuth:
+        parsed.username || parsed.password
+          ? {
+              username: decodeURIComponent(parsed.username),
+              password: decodeURIComponent(parsed.password),
+            }
+          : undefined,
+    },
+  })
+  return await fetch(url, { ...init, client } as any)
 }
-
-const MIN_PAYOUT_XOF = 2500
 
 async function triggerCumulativeRestaurantPayout(
   supabaseAdmin: any,
@@ -51,6 +62,9 @@ async function triggerCumulativeRestaurantPayout(
     return
   }
 
+  const recipientPhone = tx.recipient_phone
+  const recipientMethod = tx.recipient_method || 'tmoney_tg'
+
   // 1. Passer la transaction courante en QUEUED (en attente de cumul/reversement)
   await supabaseAdmin
     .from('order_payments')
@@ -62,11 +76,13 @@ async function triggerCumulativeRestaurantPayout(
     .eq('id', tx.id)
     .in('payout_status', ['PENDING', 'FAILED'])
 
-  // 2. Récupérer toutes les transactions SUCCESS non encore décaissées de CE restaurant uniquement
+  // 2. Récupérer les transactions SUCCESS en file partageant STRICTEMENT ce restaurant ET ce destinataire exact
   const { data: queuedList } = await supabaseAdmin
     .from('order_payments')
-    .select('id, amount, net_amount, recipient_phone, recipient_method')
+    .select('id, amount, net_amount')
     .eq('restaurant_id', tx.restaurant_id)
+    .eq('recipient_phone', recipientPhone)
+    .eq('recipient_method', recipientMethod)
     .eq('status', 'SUCCESS')
     .in('payout_status', ['QUEUED', 'FAILED'])
     .is('payout_batch_id', null)
@@ -78,7 +94,7 @@ async function triggerCumulativeRestaurantPayout(
     0
   )
 
-  // 3. Si le cumul du restaurant est < 2500 FCFA, on conserve en attente (QUEUED) sans erreur
+  // 3. Si le cumul pour ce destinataire est < 2500 FCFA, conserver en attente (QUEUED)
   if (totalPending < MIN_PAYOUT_XOF) {
     return
   }
@@ -104,8 +120,6 @@ async function triggerCumulativeRestaurantPayout(
     0
   )
   const payoutAmountStr = lockedTotal.toFixed(2)
-  const recipientPhone = tx.recipient_phone
-  const recipientMethod = tx.recipient_method || 'tmoney_tg'
 
   try {
     const payoutResp = await fetchWithOptionalProxy(`${SASPAY_BASE_URL}/payouts/initialize/`, {
@@ -151,6 +165,7 @@ async function triggerCumulativeRestaurantPayout(
         })
         .eq('payout_batch_id', batchId)
     } else {
+      // Rejet HTTP explicite de SasPay : le payout n'a pas été exécuté, on peut relibérer le lot
       await supabaseAdmin
         .from('order_payments')
         .update({
@@ -162,12 +177,12 @@ async function triggerCumulativeRestaurantPayout(
         .eq('payout_batch_id', batchId)
     }
   } catch (err: any) {
+    // Erreur réseau / proxy incertaine : conserver payout_batch_id verrouillé en PROCESSING pour éviter tout double payout
     await supabaseAdmin
       .from('order_payments')
       .update({
-        payout_batch_id: null,
-        payout_status: 'FAILED',
-        payout_error: err?.message || 'Erreur réseau payout',
+        payout_status: 'PROCESSING',
+        payout_error: err?.message || 'Timeout réseau : vérification requise avant relance.',
         updated_at: new Date().toISOString(),
       })
       .eq('payout_batch_id', batchId)
@@ -175,6 +190,8 @@ async function triggerCumulativeRestaurantPayout(
 }
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req)
+
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
   }
@@ -200,10 +217,13 @@ Deno.serve(async (req) => {
     const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey)
 
     let query = supabaseAdmin.from('order_payments').select('*')
-    if (idempotencyKey) query = query.eq('idempotency_key', idempotencyKey)
-    else if (paymentId) query = query.eq('saspay_payment_id', paymentId)
-    else if (sessionId) query = query.eq('saspay_session_id', sessionId)
-    else {
+    if (idempotencyKey && typeof idempotencyKey === 'string') {
+      query = query.eq('idempotency_key', idempotencyKey)
+    } else if (paymentId && typeof paymentId === 'string') {
+      query = query.eq('saspay_payment_id', paymentId)
+    } else if (sessionId && typeof sessionId === 'string') {
+      query = query.eq('saspay_session_id', sessionId)
+    } else {
       return new Response(
         JSON.stringify({ error: 'Identifiant requis.' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -258,6 +278,21 @@ Deno.serve(async (req) => {
         : 'PENDING'
 
     if (normalizedStatus === 'SUCCESS') {
+      // Vérification stricte montant et devise
+      const verifiedAmount = data.amount ?? data.charged
+      if (verifiedAmount != null && Number(verifiedAmount) < Number(tx.amount)) {
+        return new Response(
+          JSON.stringify({ error: 'Montant encaissé inférieur au montant de la commande.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        )
+      }
+      if (data.currency && String(data.currency).toUpperCase() !== 'XOF') {
+        return new Response(
+          JSON.stringify({ error: 'Devise transaction invalide.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        )
+      }
+
       const now = new Date()
       const { data: updatedTx } = await supabaseAdmin
         .from('order_payments')
@@ -309,9 +344,22 @@ Deno.serve(async (req) => {
           if (orderItems.length > 0) {
             await supabaseAdmin.from('order_items').insert(orderItems)
           }
+
+          await supabaseAdmin.from('activity_logs').insert({
+            restaurant_id: op.restaurantId,
+            action_type: 'order_created',
+            description: `Commande prépayée SasPay de ${op.totalAmount} FCFA`,
+            metadata: { order_id: newOrder.id },
+          })
+
+          await supabaseAdmin.from('notifications').insert({
+            restaurant_id: op.restaurantId,
+            title: 'Nouvelle commande payée',
+            message: `Précommande de ${op.totalAmount} FCFA réglée en ligne.`,
+          })
         }
 
-        // Décaissement cumulé automatique par restaurant (>= 2 500 XOF)
+        // Décaissement cumulé automatique par restaurant + destinataire (>= 2 500 XOF)
         await triggerCumulativeRestaurantPayout(supabaseAdmin, updatedTx, saspayApiKey)
       }
 
@@ -336,9 +384,9 @@ Deno.serve(async (req) => {
       JSON.stringify({ status: normalizedStatus }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
-  } catch (err: any) {
+  } catch {
     return new Response(
-      JSON.stringify({ error: err?.message || 'Erreur serveur.' }),
+      JSON.stringify({ error: 'Erreur interne serveur.' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
   }

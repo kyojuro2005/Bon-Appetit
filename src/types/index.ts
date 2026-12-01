@@ -113,6 +113,9 @@ export interface Restaurant {
   payment_card_number?: string | null
   payment_card_expiry?: string | null
   payment_card_holder?: string | null
+  has_tmoney?: boolean
+  has_flooz?: boolean
+  has_card?: boolean
   subscription_plan?: SubscriptionPlan | null
   subscription_started_at?: string | null
   subscription_ends_at?: string | null

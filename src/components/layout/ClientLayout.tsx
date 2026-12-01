@@ -19,7 +19,7 @@ import { useCartStore } from '@/stores/cartStore'
 import { useVisitedRestaurantsStore } from '@/stores/visitedRestaurantsStore'
 import { useTranslation } from '@/i18n/translations'
 import { LanguageSelector } from '@/components/ui/LanguageSelector'
-import { fetchRestaurantBySlug, fetchClientOrders, subscribeToOrders } from '@/services/api'
+import { fetchRestaurantBySlug, fetchClientOrders } from '@/services/api'
 import { PWAInstallBanner } from '@/components/pwa/PWAInstallBanner'
 import type { Restaurant } from '@/types'
 
@@ -40,33 +40,34 @@ export function ClientLayout() {
   useEffect(() => {
     if (!slug) return
     const clientSessionId = getClientSessionId()
+    let active = true
+    let intervalId: number | undefined
 
     fetchRestaurantBySlug(slug).then((resto) => {
-      if (!resto) return
+      if (!active || !resto) return
       setRestaurant(resto)
       // Isoler le panier par restaurant et enregistrer l'établissement sur cet appareil
       setActiveRestaurant(resto.id)
       recordVisit(resto)
 
-      // Compter les commandes actives pour le badge
-      fetchClientOrders(resto.id, clientSessionId).then((orders) => {
-        const active = orders.filter((o) => o.status === 'pending' || o.status === 'preparing' || o.status === 'ready')
-        setActiveOrdersCount(active.length)
-      })
-
-      const channel = subscribeToOrders(resto.id, (order) => {
-        if (order.client_session_id === clientSessionId) {
-          fetchClientOrders(resto.id, clientSessionId).then((orders) => {
-            const active = orders.filter((o) => o.status === 'pending' || o.status === 'preparing' || o.status === 'ready')
-            setActiveOrdersCount(active.length)
-          })
-        }
-      })
-
-      return () => {
-        channel.unsubscribe()
+      const refreshActiveCount = () => {
+        fetchClientOrders(resto.id, clientSessionId).then((orders) => {
+          if (!active) return
+          const count = orders.filter(
+            (o) => o.status === 'pending' || o.status === 'preparing' || o.status === 'ready'
+          ).length
+          setActiveOrdersCount(count)
+        })
       }
+
+      refreshActiveCount()
+      intervalId = window.setInterval(refreshActiveCount, 10000)
     })
+
+    return () => {
+      active = false
+      if (intervalId) window.clearInterval(intervalId)
+    }
   }, [slug, setActiveRestaurant, recordVisit])
 
   const navItems = [
