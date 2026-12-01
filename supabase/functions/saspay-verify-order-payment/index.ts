@@ -33,11 +33,12 @@ async function fetchWithOptionalProxy(url: string, init: RequestInit): Promise<R
   }
 }
 
-async function triggerRestaurantPayout(
+const MIN_PAYOUT_XOF = 2500
+
+async function triggerCumulativeRestaurantPayout(
   supabaseAdmin: any,
   tx: any,
-  saspayApiKey: string,
-  payoutAmountStr: string
+  saspayApiKey: string
 ) {
   if (!tx.recipient_phone) {
     await supabaseAdmin
@@ -50,32 +51,89 @@ async function triggerRestaurantPayout(
     return
   }
 
+  // 1. Passer la transaction courante en QUEUED (en attente de cumul/reversement)
+  await supabaseAdmin
+    .from('order_payments')
+    .update({
+      payout_status: 'QUEUED',
+      payout_error: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', tx.id)
+    .in('payout_status', ['PENDING', 'FAILED'])
+
+  // 2. Récupérer toutes les transactions SUCCESS non encore décaissées de CE restaurant uniquement
+  const { data: queuedList } = await supabaseAdmin
+    .from('order_payments')
+    .select('id, amount, net_amount, recipient_phone, recipient_method')
+    .eq('restaurant_id', tx.restaurant_id)
+    .eq('status', 'SUCCESS')
+    .in('payout_status', ['QUEUED', 'FAILED'])
+    .is('payout_batch_id', null)
+
+  if (!queuedList || queuedList.length === 0) return
+
+  const totalPending = queuedList.reduce(
+    (sum: number, item: any) => sum + Number(item.net_amount || item.amount || 0),
+    0
+  )
+
+  // 3. Si le cumul du restaurant est < 2500 FCFA, on conserve en attente (QUEUED) sans erreur
+  if (totalPending < MIN_PAYOUT_XOF) {
+    return
+  }
+
+  // 4. Verrouiller atomiquement le lot avec un batchId unique (sert d'Idempotency-Key)
+  const batchId = crypto.randomUUID()
+  const queuedIds = queuedList.map((q: any) => q.id)
+  const { data: lockedRows } = await supabaseAdmin
+    .from('order_payments')
+    .update({
+      payout_batch_id: batchId,
+      payout_status: 'PROCESSING',
+      updated_at: new Date().toISOString(),
+    })
+    .in('id', queuedIds)
+    .is('payout_batch_id', null)
+    .select('id, amount, net_amount')
+
+  if (!lockedRows || lockedRows.length === 0) return
+
+  const lockedTotal = lockedRows.reduce(
+    (sum: number, item: any) => sum + Number(item.net_amount || item.amount || 0),
+    0
+  )
+  const payoutAmountStr = lockedTotal.toFixed(2)
+  const recipientPhone = tx.recipient_phone
+  const recipientMethod = tx.recipient_method || 'tmoney_tg'
+
   try {
     const payoutResp = await fetchWithOptionalProxy(`${SASPAY_BASE_URL}/payouts/initialize/`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${saspayApiKey}`,
         'Content-Type': 'application/json',
-        'Idempotency-Key': tx.payout_idempotency_key,
+        'Idempotency-Key': batchId,
       },
       body: JSON.stringify({
         amount: payoutAmountStr,
         currency: 'XOF',
         country: 'TG',
-        method: tx.recipient_method || 'tmoney_tg',
-        description: `Reversement commande restaurant ${tx.restaurant_id}`,
+        method: recipientMethod,
+        description: `Reversement cumulé (${lockedRows.length} commande(s)) - Restaurant ${tx.restaurant_id}`,
         recipient: {
-          msisdn: tx.recipient_phone,
+          msisdn: recipientPhone,
         },
         customer: {
           email: 'merchant@bonappetit.tg',
           first_name: 'Restaurant',
           last_name: 'Partenaire',
-          phone: tx.recipient_phone,
+          phone: recipientPhone,
         },
         metadata: {
-          order_payment_id: tx.id,
+          payout_batch_id: batchId,
           restaurant_id: tx.restaurant_id,
+          orders_count: lockedRows.length,
         },
       }),
     })
@@ -91,26 +149,28 @@ async function triggerRestaurantPayout(
           payout_error: null,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', tx.id)
+        .eq('payout_batch_id', batchId)
     } else {
       await supabaseAdmin
         .from('order_payments')
         .update({
+          payout_batch_id: null,
           payout_status: 'FAILED',
           payout_error: payoutJson?.error?.message || payoutJson?.error?.code || `HTTP ${payoutResp.status}`,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', tx.id)
+        .eq('payout_batch_id', batchId)
     }
   } catch (err: any) {
     await supabaseAdmin
       .from('order_payments')
       .update({
+        payout_batch_id: null,
         payout_status: 'FAILED',
         payout_error: err?.message || 'Erreur réseau payout',
         updated_at: new Date().toISOString(),
       })
-      .eq('id', tx.id)
+      .eq('payout_batch_id', batchId)
   }
 }
 
@@ -251,9 +311,8 @@ Deno.serve(async (req) => {
           }
         }
 
-        // Décaissement automatique vers le restaurant
-        const payoutAmount = data.net_amount ? String(data.net_amount) : tx.amount
-        await triggerRestaurantPayout(supabaseAdmin, updatedTx, saspayApiKey, payoutAmount)
+        // Décaissement cumulé automatique par restaurant (>= 2 500 XOF)
+        await triggerCumulativeRestaurantPayout(supabaseAdmin, updatedTx, saspayApiKey)
       }
 
       return new Response(

@@ -405,8 +405,9 @@ CREATE TABLE IF NOT EXISTS order_payments (
   saspay_session_id TEXT UNIQUE,
   idempotency_key TEXT UNIQUE NOT NULL,
   payout_id TEXT,
+  payout_batch_id UUID,
   payout_idempotency_key TEXT UNIQUE NOT NULL,
-  payout_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (payout_status IN ('PENDING', 'SUCCESS', 'FAILED', 'SKIPPED')),
+  payout_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (payout_status IN ('PENDING', 'QUEUED', 'PROCESSING', 'SUCCESS', 'FAILED', 'SKIPPED')),
   payout_error TEXT,
   recipient_phone TEXT,
   recipient_method TEXT,
@@ -433,3 +434,9 @@ DROP POLICY IF EXISTS "Master read all order payments" ON order_payments;
 CREATE POLICY "Master read all order payments"
   ON order_payments FOR SELECT
   USING (is_master());
+
+-- Migration douce pour le cumul de décaissements par restaurant (>= 2500 XOF)
+ALTER TABLE order_payments ADD COLUMN IF NOT EXISTS payout_batch_id UUID;
+ALTER TABLE order_payments DROP CONSTRAINT IF EXISTS order_payments_payout_status_check;
+ALTER TABLE order_payments ADD CONSTRAINT order_payments_payout_status_check
+  CHECK (payout_status IN ('PENDING', 'QUEUED', 'PROCESSING', 'SUCCESS', 'FAILED', 'SKIPPED'));

@@ -164,41 +164,84 @@ Deno.serve(async (req) => {
           }
 
           if (saspayApiKey && updatedOrderTx.recipient_phone) {
-            const payoutAmount = data.net_amount ? String(data.net_amount) : updatedOrderTx.amount
-            try {
-              const pResp = await fetchWithOptionalProxy('https://api.saspay.me/api/v1/payouts/initialize/', {
-                method: 'POST',
-                headers: {
-                  Authorization: `Bearer ${saspayApiKey}`,
-                  'Content-Type': 'application/json',
-                  'Idempotency-Key': updatedOrderTx.payout_idempotency_key,
-                },
-                body: JSON.stringify({
-                  amount: payoutAmount,
-                  currency: 'XOF',
-                  country: 'TG',
-                  method: updatedOrderTx.recipient_method || 'tmoney_tg',
-                  description: `Reversement commande ${updatedOrderTx.restaurant_id}`,
-                  recipient: { msisdn: updatedOrderTx.recipient_phone },
-                  customer: {
-                    email: 'merchant@bonappetit.tg',
-                    first_name: 'Restaurant',
-                    last_name: 'Partenaire',
-                    phone: updatedOrderTx.recipient_phone,
-                  },
-                }),
-              })
-              const pJson = await pResp.json()
-              await supabaseAdmin
+            await supabaseAdmin
+              .from('order_payments')
+              .update({ payout_status: 'QUEUED', payout_error: null })
+              .eq('id', updatedOrderTx.id)
+              .in('payout_status', ['PENDING', 'FAILED'])
+
+            const { data: queuedList } = await supabaseAdmin
+              .from('order_payments')
+              .select('id, amount, net_amount')
+              .eq('restaurant_id', updatedOrderTx.restaurant_id)
+              .eq('status', 'SUCCESS')
+              .in('payout_status', ['QUEUED', 'FAILED'])
+              .is('payout_batch_id', null)
+
+            const totalPending = (queuedList || []).reduce(
+              (sum: number, item: any) => sum + Number(item.net_amount || item.amount || 0),
+              0
+            )
+
+            if (queuedList && totalPending >= 2500) {
+              const batchId = crypto.randomUUID()
+              const { data: lockedRows } = await supabaseAdmin
                 .from('order_payments')
                 .update({
-                  payout_id: pJson?.data?.id || null,
-                  payout_status: pResp.ok ? 'SUCCESS' : 'FAILED',
-                  payout_error: pResp.ok ? null : pJson?.error?.message || `HTTP ${pResp.status}`,
+                  payout_batch_id: batchId,
+                  payout_status: 'PROCESSING',
+                  updated_at: new Date().toISOString(),
                 })
-                .eq('id', updatedOrderTx.id)
-            } catch {
-              // logged
+                .in('id', queuedList.map((q: any) => q.id))
+                .is('payout_batch_id', null)
+                .select('id, amount, net_amount')
+
+              if (lockedRows && lockedRows.length > 0) {
+                const lockedTotal = lockedRows.reduce(
+                  (sum: number, item: any) => sum + Number(item.net_amount || item.amount || 0),
+                  0
+                )
+                try {
+                  const pResp = await fetchWithOptionalProxy('https://api.saspay.me/api/v1/payouts/initialize/', {
+                    method: 'POST',
+                    headers: {
+                      Authorization: `Bearer ${saspayApiKey}`,
+                      'Content-Type': 'application/json',
+                      'Idempotency-Key': batchId,
+                    },
+                    body: JSON.stringify({
+                      amount: lockedTotal.toFixed(2),
+                      currency: 'XOF',
+                      country: 'TG',
+                      method: updatedOrderTx.recipient_method || 'tmoney_tg',
+                      description: `Reversement cumulé (${lockedRows.length} commande(s)) - ${updatedOrderTx.restaurant_id}`,
+                      recipient: { msisdn: updatedOrderTx.recipient_phone },
+                      customer: {
+                        email: 'merchant@bonappetit.tg',
+                        first_name: 'Restaurant',
+                        last_name: 'Partenaire',
+                        phone: updatedOrderTx.recipient_phone,
+                      },
+                      metadata: { payout_batch_id: batchId, restaurant_id: updatedOrderTx.restaurant_id },
+                    }),
+                  })
+                  const pJson = await pResp.json()
+                  await supabaseAdmin
+                    .from('order_payments')
+                    .update({
+                      payout_id: pResp.ok ? pJson?.data?.id || null : null,
+                      payout_batch_id: pResp.ok ? batchId : null,
+                      payout_status: pResp.ok ? 'SUCCESS' : 'FAILED',
+                      payout_error: pResp.ok ? null : pJson?.error?.message || `HTTP ${pResp.status}`,
+                    })
+                    .eq('payout_batch_id', batchId)
+                } catch {
+                  await supabaseAdmin
+                    .from('order_payments')
+                    .update({ payout_batch_id: null, payout_status: 'FAILED' })
+                    .eq('payout_batch_id', batchId)
+                }
+              }
             }
           }
         }
