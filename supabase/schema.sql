@@ -793,7 +793,7 @@ $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
 
 GRANT EXECUTE ON FUNCTION public.get_client_orders(UUID, TEXT) TO anon, authenticated;
 
--- RPC 3 : Annulation autorisée uniquement pour le propriétaire de la session client (si pending)
+-- RPC 3 : Annulation autorisée uniquement pour le propriétaire de la session client (si pending ET < 5 minutes)
 CREATE OR REPLACE FUNCTION public.cancel_client_order(
   p_order_id UUID,
   p_restaurant_id UUID,
@@ -807,17 +807,42 @@ BEGIN
     RAISE EXCEPTION 'Session client invalide.';
   END IF;
 
+  SELECT * INTO v_order
+  FROM public.orders
+  WHERE id = p_order_id
+    AND restaurant_id = p_restaurant_id
+    AND client_session_id = trim(p_client_session_id);
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Commande introuvable.';
+  END IF;
+
+  IF v_order.status <> 'pending' THEN
+    RAISE EXCEPTION 'Impossible d’annuler : la commande est déjà en préparation ou clôturée.';
+  END IF;
+
+  IF v_order.created_at < NOW() - INTERVAL '5 minutes' THEN
+    RAISE EXCEPTION 'Impossible d’annuler cette commande : elle a déjà été prise en charge.';
+  END IF;
+
   UPDATE public.orders
   SET status = 'reported', updated_at = NOW()
   WHERE id = p_order_id
-    AND restaurant_id = p_restaurant_id
-    AND client_session_id = trim(p_client_session_id)
     AND status = 'pending'
   RETURNING * INTO v_order;
 
   IF NOT FOUND THEN
-    RAISE EXCEPTION 'Commande introuvable ou déjà en préparation.';
+    RAISE EXCEPTION 'Impossible d’annuler cette commande.';
   END IF;
+
+  -- Si le paiement était en file d'attente de cumul (non encore reversé), l'exclure du payout
+  UPDATE public.order_payments
+  SET payout_status = 'SKIPPED',
+      payout_error = 'Commande annulée par le client.',
+      updated_at = NOW()
+  WHERE order_id = p_order_id
+    AND payout_batch_id IS NULL
+    AND payout_status IN ('PENDING', 'QUEUED');
 
   INSERT INTO public.activity_logs (restaurant_id, action_type, description)
   VALUES (p_restaurant_id, 'order_status', 'Commande annulée par le client');
@@ -826,7 +851,7 @@ BEGIN
   VALUES (
     p_restaurant_id,
     'Commande annulée',
-    format('Le client a annulé la commande #%s', upper(left(p_order_id::text, 6)))
+    format('Le client a annulé la commande #%s.', upper(left(p_order_id::text, 6)))
   );
 
   RETURN to_jsonb(v_order);

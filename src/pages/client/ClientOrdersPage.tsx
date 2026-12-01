@@ -33,6 +33,7 @@ import { useTranslation } from '@/i18n/translations'
 import type { Order, OrderStatus, Restaurant } from '@/types'
 
 const REVIEWED_STORAGE_KEY = 'bon-appetit-reviewed-orders'
+const CANCEL_WINDOW_MS = 5 * 60 * 1000
 
 export function ClientOrdersPage({ mode = 'orders' }: { mode?: 'orders' | 'history' }) {
   const { slug } = useParams<{ slug: string }>()
@@ -41,6 +42,8 @@ export function ClientOrdersPage({ mode = 'orders' }: { mode?: 'orders' | 'histo
   const [orders, setOrders] = useState<Order[]>([])
   const [loading, setLoading] = useState(true)
   const [cancellingId, setCancellingId] = useState<string | null>(null)
+  const [cancelError, setCancelError] = useState<string | null>(null)
+  const [nowMs, setNowMs] = useState<number>(() => Date.now())
 
   // Gestion des avis
   const [reviewedOrders, setReviewedOrders] = useState<string[]>(() => {
@@ -93,19 +96,39 @@ export function ClientOrdersPage({ mode = 'orders' }: { mode?: 'orders' | 'histo
     }
   }, [slug])
 
-  // Annulation de la commande si encore "En attente"
+  // Tick 1 seconde uniquement si une commande "pending" est encore dans la fenêtre de 5 minutes
+  useEffect(() => {
+    const hasActiveCancelWindow = orders.some((o) => {
+      if (o.status !== 'pending') return false
+      return Date.now() - new Date(o.created_at).getTime() < CANCEL_WINDOW_MS
+    })
+    if (!hasActiveCancelWindow) return
+
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now())
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [orders])
+
+  // Annulation de la commande (uniquement si "pending" ET dans les 5 premières minutes)
   const handleCancelOrder = async (orderId: string) => {
     if (!restaurant) return
     if (!confirm('Voulez-vous vraiment annuler cette commande ?')) return
 
     setCancellingId(orderId)
+    setCancelError(null)
     try {
-      await cancelClientOrder(orderId, restaurant.id)
+      const { error } = await cancelClientOrder(orderId, restaurant.id)
+      if (error) {
+        throw new Error(error.message || 'Impossible d’annuler cette commande.')
+      }
       const sessionId = getClientSessionId()
       await loadOrders(restaurant.id, sessionId)
       soundNotifier.playActionSuccessSound()
-    } catch (err) {
-      console.error('Erreur lors de l\'annulation:', err)
+    } catch (err: any) {
+      setCancelError(err?.message || 'Impossible d’annuler cette commande.')
+      const sessionId = getClientSessionId()
+      await loadOrders(restaurant.id, sessionId)
     } finally {
       setCancellingId(null)
     }
@@ -226,6 +249,12 @@ export function ClientOrdersPage({ mode = 'orders' }: { mode?: 'orders' | 'histo
           </button>
         )}
       </div>
+
+      {cancelError && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+          {cancelError}
+        </div>
+      )}
 
       {displayedOrders.length === 0 ? (
         <div className="rounded-xl border border-dashed border-gray-200 p-8 text-center dark:border-[#333]">
@@ -428,21 +457,22 @@ export function ClientOrdersPage({ mode = 'orders' }: { mode?: 'orders' | 'histo
                   </p>
                 )}
 
-                {/* BOUTON ANNULER LA COMMANDE (Si encore En attente) */}
-                {order.status === 'pending' && (
-                  <div className="border-t border-gray-100 pt-2 dark:border-[#202020]">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => handleCancelOrder(order.id)}
-                      loading={cancellingId === order.id}
-                      className="w-full text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-semibold flex items-center justify-center gap-1.5"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      <span>{t.clientOrders.cancel_this_order}</span>
-                    </Button>
-                  </div>
-                )}
+                {/* BOUTON ANNULER LA COMMANDE (Silencieusement masqué après 5 min ou prise en charge) */}
+                {order.status === 'pending' &&
+                  nowMs - new Date(order.created_at).getTime() < CANCEL_WINDOW_MS && (
+                    <div className="border-t border-gray-100 pt-2 dark:border-[#202020]">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleCancelOrder(order.id)}
+                        loading={cancellingId === order.id}
+                        className="w-full text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-semibold flex items-center justify-center gap-1.5"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>{t.clientOrders.cancel_this_order}</span>
+                      </Button>
+                    </div>
+                  )}
               </div>
             )
           })}
