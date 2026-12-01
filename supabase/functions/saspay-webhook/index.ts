@@ -189,11 +189,17 @@ Deno.serve(async (req) => {
 
           if (saspayApiKey && updatedOrderTx.recipient_phone) {
             const recipientPhone = updatedOrderTx.recipient_phone
-            const recipientMethod = updatedOrderTx.recipient_method || 'tmoney_tg'
+            const rawMethod = String(updatedOrderTx.recipient_method || '').toLowerCase()
+            const recipientMethod =
+              rawMethod === 'flooz_tg' || rawMethod === 'flooz' || rawMethod === 'moov_tg'
+                ? 'moov_tg'
+                : 'togocel'
+            const acceptedMethodValues =
+              recipientMethod === 'moov_tg' ? ['moov_tg', 'flooz_tg'] : ['togocel', 'tmoney_tg']
 
             await supabaseAdmin
               .from('order_payments')
-              .update({ payout_status: 'QUEUED', payout_error: null })
+              .update({ payout_status: 'QUEUED', payout_error: null, recipient_method: recipientMethod })
               .eq('id', updatedOrderTx.id)
               .in('payout_status', ['PENDING', 'FAILED'])
 
@@ -202,7 +208,7 @@ Deno.serve(async (req) => {
               .select('id, amount, net_amount')
               .eq('restaurant_id', updatedOrderTx.restaurant_id)
               .eq('recipient_phone', recipientPhone)
-              .eq('recipient_method', recipientMethod)
+              .in('recipient_method', acceptedMethodValues)
               .eq('status', 'SUCCESS')
               .in('payout_status', ['QUEUED', 'FAILED'])
               .is('payout_batch_id', null)

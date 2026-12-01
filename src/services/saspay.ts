@@ -91,3 +91,20 @@ export async function verifySasPayOrderPayment(params: {
   if (data?.error) throw new Error(data.error)
   return data
 }
+
+export interface RetryPayoutsSummary {
+  processedBatches: number
+  successCount: number
+  failedCount: number
+  skippedBelowThresholdCount: number
+  lastError?: string
+}
+
+export async function retryPendingOrderPayouts(): Promise<RetryPayoutsSummary> {
+  const { data, error } = await supabase.functions.invoke('saspay-verify-order-payment', {
+    body: { action: 'retry_pending_payouts' },
+  })
+  if (error) throw new Error(error.message || 'Impossible de relancer les décaissements.')
+  if (data?.error) throw new Error(data.error)
+  return data as RetryPayoutsSummary
+}

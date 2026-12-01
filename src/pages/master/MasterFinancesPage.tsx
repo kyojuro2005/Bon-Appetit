@@ -6,6 +6,9 @@ import {
   Clock,
   Search,
   RefreshCw,
+  Send,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react'
 import {
   fetchMasterOrderPayments,
@@ -13,6 +16,7 @@ import {
   type MasterOrderPayment,
   type MasterSubscriptionPayment,
 } from '@/services/api'
+import { retryPendingOrderPayouts } from '@/services/saspay'
 import { cn, formatPrice } from '@/lib/utils'
 
 const MIN_PAYOUT_XOF = 2500
@@ -21,6 +25,8 @@ export function MasterFinancesPage() {
   const [orderPayments, setOrderPayments] = useState<MasterOrderPayment[]>([])
   const [subPayments, setSubPayments] = useState<MasterSubscriptionPayment[]>([])
   const [loading, setLoading] = useState(true)
+  const [retryingPayouts, setRetryingPayouts] = useState(false)
+  const [retryFeedback, setRetryFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
   const [activeTab, setActiveTab] = useState<'orders' | 'subscriptions'>('orders')
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
@@ -36,6 +42,41 @@ export function MasterFinancesPage() {
       setSubPayments(subs)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleRetryPayouts = async () => {
+    setRetryingPayouts(true)
+    setRetryFeedback(null)
+    try {
+      const res = await retryPendingOrderPayouts()
+      await loadFinances()
+      if (res.processedBatches === 0) {
+        setRetryFeedback({
+          type: 'success',
+          message:
+            res.skippedBelowThresholdCount > 0
+              ? `Aucun lot >= 2 500 FCFA à envoyer (${res.skippedBelowThresholdCount} restaurant(s) encore sous le seuil).`
+              : 'Aucun décaissement en attente ou en échec à relancer.',
+        })
+      } else if (res.failedCount > 0) {
+        setRetryFeedback({
+          type: 'error',
+          message: `${res.successCount} lot(s) viré(s), ${res.failedCount} échec(s)${res.lastError ? ` : ${res.lastError}` : '.'}`,
+        })
+      } else {
+        setRetryFeedback({
+          type: 'success',
+          message: `${res.successCount} lot(s) cumulé(s) envoyé(s) avec succès via SasPay.`,
+        })
+      }
+    } catch (err: any) {
+      setRetryFeedback({
+        type: 'error',
+        message: err?.message || 'Erreur lors de la relance des décaissements.',
+      })
+    } finally {
+      setRetryingPayouts(false)
     }
   }
 
@@ -123,15 +164,44 @@ export function MasterFinancesPage() {
           </p>
         </div>
 
-        <button
-          onClick={loadFinances}
-          disabled={loading}
-          className="inline-flex items-center gap-2 self-start rounded-full border border-[#EADBCE] bg-white px-4 py-2 text-xs font-semibold text-stone-700 transition-colors hover:border-brand-600 hover:text-brand-600 dark:border-[#2C2622] dark:bg-[#1A1715] dark:text-stone-200"
-        >
-          <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
-          Actualiser
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleRetryPayouts}
+            disabled={retryingPayouts || loading}
+            className="inline-flex items-center gap-2 rounded-full bg-brand-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-brand-700 disabled:opacity-50"
+          >
+            <Send className={cn('h-3.5 w-3.5', retryingPayouts && 'animate-pulse')} />
+            {retryingPayouts ? 'Envoi en cours...' : 'Relancer les payouts'}
+          </button>
+
+          <button
+            onClick={loadFinances}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-full border border-[#EADBCE] bg-white px-4 py-2 text-xs font-semibold text-stone-700 transition-colors hover:border-brand-600 hover:text-brand-600 dark:border-[#2C2622] dark:bg-[#1A1715] dark:text-stone-200"
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+            Actualiser
+          </button>
+        </div>
       </div>
+
+      {retryFeedback && (
+        <div
+          className={cn(
+            'flex items-center gap-2 rounded-xl border px-4 py-3 text-xs font-semibold',
+            retryFeedback.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/40 dark:bg-emerald-950/30 dark:text-emerald-300'
+              : 'border-red-200 bg-red-50 text-red-700 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300'
+          )}
+        >
+          {retryFeedback.type === 'success' ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+          ) : (
+            <AlertCircle className="h-4 w-4 shrink-0" />
+          )}
+          <span>{retryFeedback.message}</span>
+        </div>
+      )}
 
       {/* 4 KPIs */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

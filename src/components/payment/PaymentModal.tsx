@@ -109,9 +109,9 @@ export function PaymentModal({
               phone: phone.trim() || undefined,
               network:
                 selectedMethod === 'tmoney'
-                  ? 'tmoney_tg'
+                  ? 'togocel'
                   : selectedMethod === 'flooz'
-                  ? 'flooz_tg'
+                  ? 'moov_tg'
                   : undefined,
             })
           : await createSasPayOrderPayment({

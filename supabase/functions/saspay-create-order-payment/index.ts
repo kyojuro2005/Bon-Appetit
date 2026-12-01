@@ -23,34 +23,43 @@ function getCorsHeaders(req: Request): Record<string, string> {
 
 const SASPAY_BASE_URL = 'https://api.saspay.me/api/v1'
 
+function normalizeTogoPhone(raw?: string | null): string | null {
+  if (!raw) return null
+  const compact = raw.replace(/\s+/g, '').trim()
+  if (!compact) return null
+  if (/^\d{8}$/.test(compact)) return `+228${compact}`
+  if (/^228\d{8}$/.test(compact)) return `+${compact}`
+  return compact
+}
+
 function extractRecipient(restaurant: any, preferredMethod: string) {
   let tmoney: string | null = null
   let flooz: string | null = null
 
   if (restaurant.payment_operator_primary === 'mixx' && restaurant.payment_phone_primary) {
-    tmoney = restaurant.payment_phone_primary.trim()
+    tmoney = normalizeTogoPhone(restaurant.payment_phone_primary)
   } else if (restaurant.payment_operator_primary === 'flooz' && restaurant.payment_phone_primary) {
-    flooz = restaurant.payment_phone_primary.trim()
+    flooz = normalizeTogoPhone(restaurant.payment_phone_primary)
   }
 
   if (restaurant.payment_operator_secondary === 'mixx' && restaurant.payment_phone_secondary) {
-    tmoney = tmoney || restaurant.payment_phone_secondary.trim()
+    tmoney = tmoney || normalizeTogoPhone(restaurant.payment_phone_secondary)
   } else if (restaurant.payment_operator_secondary === 'flooz' && restaurant.payment_phone_secondary) {
-    flooz = flooz || restaurant.payment_phone_secondary.trim()
+    flooz = flooz || normalizeTogoPhone(restaurant.payment_phone_secondary)
   }
 
   if (restaurant.payment_phone_secondary?.includes('|') || restaurant.payment_phone_secondary?.includes(':')) {
     for (const part of restaurant.payment_phone_secondary.split('|')) {
       const p = part.trim()
-      if (/^mixx\s*:/i.test(p)) tmoney = tmoney || p.replace(/^mixx\s*:\s*/i, '').trim()
-      if (/^flooz\s*:/i.test(p)) flooz = flooz || p.replace(/^flooz\s*:\s*/i, '').trim()
+      if (/^mixx\s*:/i.test(p)) tmoney = tmoney || normalizeTogoPhone(p.replace(/^mixx\s*:\s*/i, ''))
+      if (/^flooz\s*:/i.test(p)) flooz = flooz || normalizeTogoPhone(p.replace(/^flooz\s*:\s*/i, ''))
     }
   }
 
-  if (preferredMethod === 'flooz' && flooz) return { phone: flooz, method: 'flooz_tg' }
-  if (tmoney) return { phone: tmoney, method: 'tmoney_tg' }
-  if (flooz) return { phone: flooz, method: 'flooz_tg' }
-  return { phone: restaurant.owner_phone?.trim() || null, method: 'tmoney_tg' }
+  if (preferredMethod === 'flooz' && flooz) return { phone: flooz, method: 'moov_tg' }
+  if (tmoney) return { phone: tmoney, method: 'togocel' }
+  if (flooz) return { phone: flooz, method: 'moov_tg' }
+  return { phone: normalizeTogoPhone(restaurant.owner_phone), method: 'togocel' }
 }
 
 Deno.serve(async (req) => {
