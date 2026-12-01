@@ -405,6 +405,68 @@ export async function fetchMasterRestaurants(): Promise<Restaurant[]> {
   return data || []
 }
 
+export interface MasterSubscriptionPayment {
+  id: string
+  restaurant_id: string
+  plan: 'monthly' | 'quarterly' | 'yearly'
+  saspay_payment_id: string | null
+  flow: string
+  amount: string
+  net_amount: string | null
+  currency: string
+  network: string | null
+  status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'CANCELLED'
+  fulfilled_at: string | null
+  created_at: string
+  restaurants?: { name: string; slug: string } | null
+}
+
+export interface MasterOrderPayment {
+  id: string
+  restaurant_id: string
+  order_id: string | null
+  saspay_payment_id: string | null
+  payout_id: string | null
+  payout_batch_id: string | null
+  payout_status: 'PENDING' | 'QUEUED' | 'PROCESSING' | 'SUCCESS' | 'FAILED' | 'SKIPPED'
+  payout_error: string | null
+  recipient_phone: string | null
+  recipient_method: string | null
+  amount: string
+  net_amount: string | null
+  currency: string
+  status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'CANCELLED'
+  fulfilled_at: string | null
+  created_at: string
+  restaurants?: { name: string; slug: string } | null
+}
+
+export async function fetchMasterSubscriptionPayments(): Promise<MasterSubscriptionPayment[]> {
+  const { data, error } = await supabase
+    .from('subscription_payments')
+    .select('id, restaurant_id, plan, saspay_payment_id, flow, amount, net_amount, currency, network, status, fulfilled_at, created_at, restaurants(name, slug)')
+    .order('created_at', { ascending: false })
+    .limit(200)
+  if (error) {
+    console.error('Erreur fetchMasterSubscriptionPayments:', error)
+    return []
+  }
+  return (data as unknown as MasterSubscriptionPayment[]) || []
+}
+
+export async function fetchMasterOrderPayments(): Promise<MasterOrderPayment[]> {
+  const { data, error } = await supabase
+    .from('order_payments')
+    .select('id, restaurant_id, order_id, saspay_payment_id, payout_id, payout_batch_id, payout_status, payout_error, recipient_phone, recipient_method, amount, net_amount, currency, status, fulfilled_at, created_at, restaurants(name, slug)')
+    .order('created_at', { ascending: false })
+    .limit(200)
+  if (error) {
+    console.error('Erreur fetchMasterOrderPayments:', error)
+    return []
+  }
+  return (data as unknown as MasterOrderPayment[]) || []
+}
+
 export async function createRestaurantByMaster(payload: MasterCreateRestaurantPayload) {
   let ownerId: string | null = null
 

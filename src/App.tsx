@@ -5,7 +5,10 @@ import { MasterLayout } from '@/components/layout/MasterLayout'
 import { ClientLayout } from '@/components/layout/ClientLayout'
 import { LoginPage, ProtectedRoute, MasterProtectedRoute } from '@/pages/auth/LoginPage'
 import { ResetPasswordPage } from '@/pages/auth/ResetPasswordPage'
+import { MasterOverviewPage } from '@/pages/master/MasterOverviewPage'
 import { MasterDashboardPage } from '@/pages/master/MasterDashboardPage'
+import { MasterSubscriptionsPage } from '@/pages/master/MasterSubscriptionsPage'
+import { MasterFinancesPage } from '@/pages/master/MasterFinancesPage'
 import { MasterSettingsPage } from '@/pages/master/MasterSettingsPage'
 import { DashboardPage } from '@/pages/admin/DashboardPage'
 import { OrdersPage } from '@/pages/admin/OrdersPage'
@@ -78,7 +81,10 @@ export function AppRoutes() {
           </MasterProtectedRoute>
         }
       >
-        <Route index element={<MasterDashboardPage />} />
+        <Route index element={<MasterOverviewPage />} />
+        <Route path="restaurants" element={<MasterDashboardPage />} />
+        <Route path="subscriptions" element={<MasterSubscriptionsPage />} />
+        <Route path="finances" element={<MasterFinancesPage />} />
         <Route path="settings" element={<MasterSettingsPage />} />
       </Route>
 
